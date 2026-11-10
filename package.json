@@ -1,0 +1,19 @@
+{
+  "name": "phynxa",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "backend",
+    "my-app",
+    "mobile-app"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm run dev -w backend\" \"npm run dev -w my-app\"",
+    "build": "npm run build -w backend && npm run build -w my-app && npm run typecheck -w mobile-app",
+    "test": "npm run test -w backend && npm run test -w my-app"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "prettier": "^3.9.10"
+  }
+}

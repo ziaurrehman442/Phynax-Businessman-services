@@ -1,0 +1,13 @@
+import { Bell,Building2,ChartNoAxesCombined,CircleUserRound,DatabaseBackup,FileText,Headphones,LayoutDashboard,MessageCircle,PackageSearch,ReceiptText,Settings,ShieldCheck,Users,UsersRound,WalletCards,WandSparkles } from 'lucide-react';
+import type { AuthResponse } from '../../api';
+export type Role=AuthResponse['user']['role'];
+export type NavItem={label:string;icon:typeof LayoutDashboard;badge?:number};
+export type NavGroup={label?:string;items:NavItem[]};
+export const roleLabels:Record<Role,string>={user:'Customer',agent:'Agent',admin:'Company admin',super_admin:'Super admin'};
+export const navigation:Record<Role,NavGroup[]>={
+ user:[{items:[{label:'Dashboard',icon:LayoutDashboard}]},{label:'MY ACCOUNT',items:[{label:'My services',icon:PackageSearch},{label:'Assigned agents',icon:Headphones},{label:'Documents',icon:FileText},{label:'Family & staff',icon:UsersRound}]},{label:'ACTIVITY',items:[{label:'Messages',icon:MessageCircle,badge:2},{label:'Wallet',icon:WalletCards},{label:'Settings',icon:Settings}]}],
+ agent:[{items:[{label:'Dashboard',icon:LayoutDashboard}]},{label:'WORKSPACE',items:[{label:'My clients',icon:Users},{label:'Applications',icon:PackageSearch},{label:'Documents',icon:FileText},{label:'Communication',icon:MessageCircle,badge:4}]},{label:'ACCOUNT',items:[{label:'Transactions',icon:ReceiptText},{label:'Settings',icon:Settings}]}],
+ admin:[{items:[{label:'Dashboard',icon:LayoutDashboard}]},{label:'MANAGE',items:[{label:'Customers',icon:Users},{label:'Agents',icon:Headphones},{label:'Services',icon:WandSparkles},{label:'Documents',icon:FileText}]},{label:'OPERATIONS',items:[{label:'Applications',icon:PackageSearch},{label:'Transactions',icon:ReceiptText},{label:'Messages',icon:MessageCircle,badge:7},{label:'Settings',icon:Settings}]}],
+ super_admin:[{items:[{label:'Dashboard',icon:LayoutDashboard}]},{label:'PLATFORM',items:[{label:'Companies',icon:Building2},{label:'All customers',icon:Users},{label:'All agents',icon:Headphones},{label:'Administrators',icon:ShieldCheck},{label:'Services',icon:WandSparkles}]},{label:'FINANCE',items:[{label:'Analytics',icon:ChartNoAxesCombined},{label:'Wallet',icon:WalletCards},{label:'Transactions',icon:ReceiptText},{label:'Payment gateway',icon:Settings}]},{label:'CONTROL',items:[{label:'AI assistant',icon:MessageCircle},{label:'Notifications',icon:Bell},{label:'Backups',icon:DatabaseBackup},{label:'Audit log',icon:FileText},{label:'System settings',icon:Settings}]}]
+};
+export const roleIcon:Record<Role,typeof LayoutDashboard>={user:CircleUserRound,agent:Headphones,admin:Building2,super_admin:ShieldCheck};

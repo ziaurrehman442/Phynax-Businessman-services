@@ -1,0 +1,7 @@
+<svg width="520" height="142" viewBox="0 0 520 142" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs><linearGradient id="b" x1="4" y1="15" x2="128" y2="130" gradientUnits="userSpaceOnUse"><stop stop-color="#00B7E7"/><stop offset=".55" stop-color="#007DA6"/><stop offset="1" stop-color="#07516E"/></linearGradient><linearGradient id="x" x1="385" y1="47" x2="449" y2="99"><stop stop-color="#008AB5"/><stop offset=".48" stop-color="#F5B800"/><stop offset="1" stop-color="#55AC45"/></linearGradient></defs>
+  <path d="M68 7c9 29-2 45-28 57 23 1 39-6 49-22 1 22-13 36-40 44 24 6 43 2 56-12-2 25-18 38-47 42 17 9 35 10 51 3-15 20-36 24-62 12-25-12-35-37-28-67C28 37 44 18 68 7Z" fill="url(#b)"/>
+  <path d="M78 26c19 8 31 2 42-16-1 20-10 33-27 39 15 3 29-1 41-12-6 21-19 32-41 34" stroke="#F3AF00" stroke-width="8" stroke-linecap="round"/>
+  <path d="M65 57c17 10 25 25 25 45-17-12-29-7-37 15-7-25-3-45 12-60Z" fill="#00A75A"/><circle cx="72" cy="45" r="8" fill="#EF8B00"/>
+  <path d="M150 25v92" stroke="#45A88C" stroke-width="3"/><text x="171" y="98" font-family="Arial, Helvetica, sans-serif" font-size="72" font-weight="700" fill="#007FA8">Phyn</text><text x="357" y="98" font-family="Arial, Helvetica, sans-serif" font-size="72" font-weight="700" fill="url(#x)">xa</text>
+</svg>

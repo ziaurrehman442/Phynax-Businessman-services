@@ -1,0 +1,4 @@
+const base=import.meta.env.VITE_API_URL||'http://localhost:4000';
+export type AuthResponse={accessToken:string;user:{id:number;fullName:string;email:string|null;role:'user'|'agent'|'admin'|'super_admin'}};
+let accessToken:string|null=null;export const setAccessToken=(token:string|null)=>{accessToken=token};export const getAccessToken=()=>accessToken;
+export async function api<T>(path:string,options:RequestInit={}){const url=path.startsWith('/api/')?path:`/api/auth${path}`;const res=await fetch(`${base}${url}`,{...options,credentials:'include',headers:{'content-type':'application/json',...(accessToken?{authorization:`Bearer ${accessToken}`} :{}),...options.headers}});if(!res.ok){const body=await res.json().catch(()=>({}));throw new Error(body.message||'Something went wrong.');}return(res.status===204?undefined:res.json()) as Promise<T>}
