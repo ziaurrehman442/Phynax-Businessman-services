@@ -1,0 +1,21 @@
+CREATE TABLE IF NOT EXISTS whatsapp_conversation_states (
+  account_id BIGINT UNSIGNED NOT NULL,
+  contact_phone VARCHAR(24) NOT NULL,
+  matched_user_id BIGINT UNSIGNED NULL,
+  email VARCHAR(254) NULL,
+  full_name VARCHAR(160) NULL,
+  organization_id BIGINT UNSIGNED NULL,
+  service_id BIGINT UNSIGNED NULL,
+  sub_service_id BIGINT UNSIGNED NULL,
+  beneficiary_type VARCHAR(40) NULL,
+  stage VARCHAR(80) NOT NULL DEFAULT 'new',
+  last_question TEXT NULL,
+  state_json JSON NULL,
+  updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (account_id,contact_phone),
+  CONSTRAINT fk_wa_state_account FOREIGN KEY (account_id) REFERENCES whatsapp_accounts(id) ON DELETE CASCADE,
+  CONSTRAINT fk_wa_state_user FOREIGN KEY (matched_user_id) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_wa_state_org FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL,
+  CONSTRAINT fk_wa_state_service FOREIGN KEY (service_id) REFERENCES platform_services(id) ON DELETE SET NULL,
+  CONSTRAINT fk_wa_state_sub_service FOREIGN KEY (sub_service_id) REFERENCES service_sub_services(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

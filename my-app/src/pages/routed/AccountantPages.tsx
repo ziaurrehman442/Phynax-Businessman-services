@@ -1,0 +1,1 @@
+import{AccountantApp}from"../accountant/AccountantApp";import{CustomerSettingsPage}from"../customer/CustomerAccountPages";import type{PageRegistry}from"./types";export const accountantPages:PageRegistry={Dashboard:AccountantApp,Settlements:AccountantApp,Transactions:AccountantApp,Settings:({navigate})=><CustomerSettingsPage navigate={navigate}/>};

@@ -1,0 +1,56 @@
+.member-editor {
+  width: min(720px, 100%);
+}
+.member-editor > header {
+  min-height: 80px;
+  height: auto;
+}
+.member-editor > header h2 {
+  margin-bottom: 4px;
+}
+.member-editor > header p {
+  margin: 0;
+  color: #78818c;
+  font-size: 10px;
+}
+.member-photo-field {
+  grid-template-columns: 74px 1fr !important;
+  align-items: center;
+  padding: 13px;
+  border: 1px solid #e3e7e8;
+  border-radius: 13px;
+  background: #f9fbfb;
+}
+.member-photo-field > span {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: linear-gradient(135deg, #12bea1, #078ea2);
+  color: #fff;
+  font-size: 22px;
+}
+.member-photo-field img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.member-photo-field label {
+  display: grid;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.member-photo-field label input {
+  height: auto;
+  border: 0;
+  padding: 0;
+  font-size: 9px;
+}
+.member-photo-field small {
+  color: #7b8490;
+  font-weight: 400;
+  font-size: 8px;
+}

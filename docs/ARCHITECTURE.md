@@ -42,7 +42,13 @@ Passwords use Argon2id. OTP codes are random, HMAC-hashed, expire after ten minu
 
 ## Notifications
 
-Web and mobile will use the same notifications domain. Mobile obtains an Expo push token and will register it at `POST /api/devices` in the next phase. Push payloads must contain only safe summaries and event IDs; complete authorized data is fetched from the API.
+Web and mobile use the same persistent notifications domain. Authenticated WebSockets deliver foreground events and presence; Expo push tokens register at `POST /api/devices` for background delivery. Push payloads contain only safe summaries and links; complete authorized data is fetched from the API. Opening an alert sets `read_at`, and opening a conversation advances that participant's `last_read_message_id`.
+
+## Real-time communications
+
+`conversations` supports direct, support, and complaint threads. Direct customer-agent threads require an active `client_ownerships` assignment. Support and complaint threads route to the owning organization's administrators, falling back to super administrators only for unassigned users. Sender identity always comes from the access token.
+
+`conversation_participants` is both the authorization boundary and per-user read cursor. `user_presence` combines active WebSocket connection counts with a heartbeat timestamp. `meetings` and `meeting_participants` provide invitations, responses, lifecycle status, and optional external join URLs. The in-process WebSocket hub is suitable for one API instance; production horizontal scaling requires a Redis pub/sub adapter.
 
 ## Role dashboards
 
@@ -66,3 +72,29 @@ Stripe secrets are encrypted with authenticated AES-256-GCM before database stor
 - MySQL: compatible with the supplied legacy SQL and controlled future imports.
 - TypeScript: shared compile-time contracts across API and clients.
 - Expo: one React Native codebase with Android/iOS notification support.
+## Company administrator workspace
+
+Company-admin HTTP endpoints live under `/api/admin` and follow the existing route → controller → service → database structure. `authenticate` resolves the organization from the signed-in account; every admin service query includes that organization ID. Customers, agents, service pricing, requests, documents, and transactions therefore cannot cross tenant boundaries. Migration `008_admin_workspace.sql` adds company-specific service configuration and request-document metadata.
+
+### Service workflow and agent operations
+
+Migration `009_service_workflow_and_media.sql` adds `service_sub_services`, reusable `sub_service_steps`, and immutable `request_steps`. Super administrators define the global hierarchy and fee components. Company administrators enable services and create customer requests. At creation, active steps and prices are copied into the request so later catalog edits cannot silently change an existing quote. Agents can only read and update requests assigned to their authenticated user ID through `/api/agent`.
+
+Messages support validated image, video, audio, and PDF attachments. The API accepts an attachment only when its declared MIME type is allow-listed and matches its data URL prefix. Conversation membership is checked before reading or sending. For large production volume, replace database data URLs with encrypted object storage while retaining the same authorization checks.
+
+Migration `010_company_owned_services.sql` assigns every newly created service to an organization. Company administrators can create and edit only services whose `organization_id` matches their authenticated organization. Legacy platform services remain opt-in shared catalog entries. Super administrators must select an owning company when creating a new service. Relationship pickers use searchable option lists while the API independently validates ownership, so manually changing a browser field cannot bypass tenant isolation.
+
+Service deletion is permission-scoped: super administrators may delete any catalog service, while company administrators may delete only a service owned by their organization. Catalog sub-services and reusable steps cascade on deletion. Existing applications keep their immutable `request_steps` pricing snapshot; references to deleted catalog records become null rather than deleting application history.
+
+### AI conversation history
+
+Migration `011_ai_conversations.sql` groups assistant messages into user-owned conversations. `/api/communications/ai/conversations` lists and creates chats, while nested message routes load and append to one chat. Every read, write, and delete checks the authenticated owner. Legacy assistant messages are retained in a migrated “Previous chat.” The first prompt automatically becomes the new chat title.
+
+## Allocation, customer workspace, and scheduled meetings
+
+Migration `012_agent_allocations_customer_workspace_meeting_reminders.sql` adds explicit agent-to-sub-service allocations. Request creation always resolves the customer organization on the server. A manually selected agent must be active, belong to that organization, and have the requested sub-service allocation. Without a manual selection, Phynxa reuses the customer's current eligible agent; otherwise it chooses the eligible same-company agent with the fewest open requests. There is no cross-company fallback.
+
+Customer endpoints live under `/api/customer` and expose only the authenticated customer's catalog, requests, assigned agents, documents, transactions, and overview. Customers can submit requests, but cannot select or impersonate an agent.
+
+Meetings receive an unguessable generated room link when no link is supplied. A server-side, idempotent reminder worker claims each reminder in MySQL before sending it, notifies accepted/pending participants approximately ten minutes before the start, changes the meeting to `in_progress` at start time, and sends a second real-time/push notification.
+

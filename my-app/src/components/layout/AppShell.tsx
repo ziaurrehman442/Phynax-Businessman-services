@@ -1,15 +1,20 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Bell,
+  Bot,
+  Check,
   ChevronDown,
   Globe2,
   LogOut,
   Menu,
   PanelLeftClose,
+  Settings,
   X,
 } from "lucide-react";
 import { api, type AuthResponse } from "../../api";
+import { subscribeRealtime } from "../../realtime";
 import { useI18n, type Language } from "../../i18n/I18nContext";
+import { ProfileSettings, type Profile } from "../profile/ProfileSettings";
 import { navigation, roleIcon, roleLabels } from "./navigation";
 type Notice = {
   id: number;
@@ -38,33 +43,89 @@ export function AppShell({
     [collapsed, setCollapsed] = useState(false),
     [notices, setNotices] = useState<Notice[]>([]),
     [noticeOpen, setNoticeOpen] = useState(false),
-    [languageOpen, setLanguageOpen] = useState(false);
+    [languageOpen, setLanguageOpen] = useState(false),
+    [workspaceOpen, setWorkspaceOpen] = useState(false),
+    [accountOpen, setAccountOpen] = useState(false),
+    [settingsOpen, setSettingsOpen] = useState(false),
+    [aiAlert, setAiAlert] = useState<string | null>(null),
+    [whatsappAlert, setWhatsappAlert] = useState<{title:string;message:string;connected:boolean}|null>(null),
+    [profile, setProfile] = useState<Profile | null>(null);
   const { language, setLanguage, t } = useI18n();
+  const noticeSyncTimer = useRef<number | undefined>(undefined);
   const RoleIcon = roleIcon[user.role];
-  const initials = user.fullName
-    .split(" ")
-    .map((n) => n[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  useEffect(() => {
+    api<Profile>("/api/profile")
+      .then((p) => {
+        setProfile(p);
+        if (p.locale) setLanguage(p.locale);
+      })
+      .catch(() => {});
+  }, [user.id]);
   const loadNotices = () => {
-    if (user.role === "super_admin")
-      api<{ items: Notice[] }>("/api/super-admin/notifications")
-        .then((r) => setNotices(r.items))
-        .catch(() => {});
+    api<{ items: Notice[] }>("/api/communications/notifications")
+      .then((r) => setNotices(r.items))
+      .catch(() => {});
   };
-  useEffect(loadNotices, [user.role]);
-  const unread = notices.filter((n) => !n.readAt).length;
+  useEffect(() => {
+    loadNotices();
+  }, [user.role]);
+  useEffect(
+    () =>
+      subscribeRealtime((event) => {
+        if (event.type.startsWith("notification.")) {
+          window.clearTimeout(noticeSyncTimer.current);
+          noticeSyncTimer.current = window.setTimeout(loadNotices, 300);
+        }
+        if (event.type === "notification.created") {
+          const title = String(event.data.title || "");
+          if (/^WhatsApp (?:connected|logged out|disconnected)/i.test(title))
+            setWhatsappAlert({ title, message:String(event.data.message || ""), connected:/connected/i.test(title) });
+        }
+        if (event.type === "ai.message" && activePage !== "AI chat") {
+          setAiAlert(String(event.data.content || "Phynxa AI has replied to your message."));
+        }
+      }),
+    [user.id, activePage],
+  );
+  useEffect(() => {
+    if (!whatsappAlert) return;
+    const timer = window.setTimeout(() => setWhatsappAlert(null), 9000);
+    return () => window.clearTimeout(timer);
+  }, [whatsappAlert]);
+  const displayName = profile?.fullName || user.fullName,
+    initials = displayName
+      .split(" ")
+      .map((n) => n[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase(),
+    workspaceName =
+      profile?.organizationName ||
+      (user.role === "super_admin"
+        ? "Phynxa Platform"
+        : `${displayName}'s workspace`),
+    unread = notices.filter((n) => !n.readAt).length;
   async function openNotice(n: Notice) {
     if (!n.readAt) {
-      await api(`/api/super-admin/notifications/${n.id}/read`, {
+      setNotices((items) =>
+        items.map((item) =>
+          item.id === n.id
+            ? { ...item, readAt: new Date().toISOString() }
+            : item,
+        ),
+      );
+      await api(`/api/communications/notifications/${n.id}/read`, {
         method: "PATCH",
       });
-      loadNotices();
     }
     setNoticeOpen(false);
     if (n.link) onNavigate?.(n.link);
   }
+  const Avatar = ({ small = false }: { small?: boolean }) => (
+    <span className={`avatar ${small ? "small" : ""}`}>
+      {profile?.avatarData ? <img src={profile.avatarData} alt="" /> : initials}
+    </span>
+  );
   return (
     <div className={`app-shell ${collapsed ? "is-collapsed" : ""}`}>
       {open && (
@@ -81,22 +142,32 @@ export function AppShell({
             <X />
           </button>
         </div>
-        <button className="workspace-card">
-          <span className="workspace-mark">
-            <RoleIcon />
-          </span>
-          <span className="workspace-copy">
-            <strong>
-              {t(
-                user.role === "super_admin"
-                  ? "Phynxa Platform"
-                  : "Phynxa Workspace",
-              )}
-            </strong>
-            <small>{t(roleLabels[user.role])}</small>
-          </span>
-          <ChevronDown size={16} />
-        </button>
+        <div className="workspace-menu">
+          <button
+            className="workspace-card"
+            onClick={() => setWorkspaceOpen(!workspaceOpen)}
+          >
+            <span className="workspace-mark">
+              <RoleIcon />
+            </span>
+            <span className="workspace-copy">
+              <strong>{workspaceName}</strong>
+              <small>{t(roleLabels[user.role])}</small>
+            </span>
+            <ChevronDown size={16} />
+          </button>
+          {workspaceOpen && (
+            <div className="workspace-dropdown">
+              <button>
+                <Check />
+                <span>
+                  <strong>{workspaceName}</strong>
+                  <small>{t(roleLabels[user.role])}</small>
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
         <nav aria-label="Main navigation">
           {navigation[user.role].map((group, index) => (
             <div className="nav-group" key={index}>
@@ -122,15 +193,35 @@ export function AppShell({
             </div>
           ))}
         </nav>
-        <div className="sidebar-user">
-          <span className="avatar">{initials}</span>
-          <span>
-            <strong>{user.fullName}</strong>
-            <small>{user.email}</small>
-          </span>
-          <button aria-label="Log out" onClick={onLogout}>
-            <LogOut />
+        <div className="account-menu">
+          <button
+            className="sidebar-user"
+            onClick={() => setAccountOpen(!accountOpen)}
+          >
+            <Avatar />
+            <span>
+              <strong>{displayName}</strong>
+              <small>{t(roleLabels[user.role])}</small>
+            </span>
+            <ChevronDown />
           </button>
+          {accountOpen && (
+            <div className="account-dropdown">
+              <button
+                onClick={() => {
+                  setSettingsOpen(true);
+                  setAccountOpen(false);
+                }}
+              >
+                <Settings />
+                <span>{t("Profile settings")}</span>
+              </button>
+              <button onClick={onLogout}>
+                <LogOut />
+                <span>{t("Log out")}</span>
+              </button>
+            </div>
+          )}
         </div>
       </aside>
       <section className="app-stage">
@@ -232,18 +323,37 @@ export function AppShell({
                 </div>
               )}
             </div>
-            <div className="top-user">
-              <span className="avatar">{initials}</span>
-              <span>
-                <strong>{user.fullName}</strong>
-                <small>{t(roleLabels[user.role])}</small>
-              </span>
-              <ChevronDown />
-            </div>
           </div>
         </header>
         <main className="dashboard-main">{children}</main>
       </section>
+      {settingsOpen && profile && (
+        <ProfileSettings
+          profile={profile}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={(p) => {
+            setProfile(p);
+            setSettingsOpen(false);
+          }}
+        />
+      )}
+      {aiAlert && (
+        <div className="global-ai-alert" role="alert">
+          <Bot />
+          <button onClick={() => { setAiAlert(null); onNavigate?.("AI chat"); }}>
+            <strong>New message from Phynxa AI</strong>
+            <span>{aiAlert}</span>
+          </button>
+          <button aria-label="Dismiss" onClick={() => setAiAlert(null)}><X /></button>
+        </div>
+      )}
+      {whatsappAlert && (
+        <div className={`app-toast ${whatsappAlert.connected ? "success" : "error"}`} role="alert">
+          <span>{whatsappAlert.connected ? "✓" : "!"}</span>
+          <div><strong>{whatsappAlert.title}</strong><p>{whatsappAlert.message}</p></div>
+          <button type="button" aria-label="Dismiss notification" onClick={()=>setWhatsappAlert(null)}>×</button>
+        </div>
+      )}
     </div>
   );
 }

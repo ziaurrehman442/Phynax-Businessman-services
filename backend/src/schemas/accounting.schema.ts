@@ -1,0 +1,5 @@
+import { z } from "zod";
+export const query=z.object({organizationId:z.coerce.number().int().positive().optional(),page:z.coerce.number().int().min(1).default(1)});
+export const settings=z.object({organizationId:z.coerce.number().int().positive(),commissionRate:z.coerce.number().min(0).max(100),commissionBasis:z.enum(["all_collections","service_charges"]).default("all_collections"),settlementFrequency:z.enum(["daily","weekly","monthly","manual"]),settlementDay:z.coerce.number().int().min(1).max(31).nullable().optional(),nextSettlementAt:z.string().date().nullable().optional()});
+export const settlement=z.object({organizationId:z.coerce.number().int().positive(),periodFrom:z.string().datetime(),periodTo:z.string().datetime(),note:z.string().trim().max(500).optional().or(z.literal(""))});
+export const settlementUpdate=z.object({status:z.enum(["settled","cancelled"]),reference:z.string().trim().max(160).optional().or(z.literal("")),note:z.string().trim().max(500).optional().or(z.literal(""))});

@@ -20,6 +20,9 @@ import {
 } from "lucide-react";
 import { api, type AuthResponse } from "../../api";
 import { useI18n } from "../../i18n/I18nContext";
+import { SearchSelect } from "../../components/SearchSelect";
+import { CatalogImageInput } from "../../components/CatalogImageInput";
+import { DocumentTypesManager } from "../../components/DocumentTypesManager";
 import {
   AnalyticsPage,
   AssistantPage,
@@ -28,6 +31,7 @@ import {
   NotificationsPage,
   TransactionsPage,
 } from "./OperationsPages";
+import { SuperAccountingPage } from "./AccountingPage";
 const useEffect = (effect: () => unknown, deps: DependencyList) =>
   reactUseEffect(() => {
     effect();
@@ -39,7 +43,9 @@ export type Page =
   | "All agents"
   | "Administrators"
   | "Services"
+  | "Document types"
   | "Analytics"
+  | "Accountants & settlements"
   | "Wallet"
   | "Transactions"
   | "Payment gateway"
@@ -73,7 +79,25 @@ type User = {
   organizationName?: string;
   assignedAgent?: string;
   createdAt: string;
+  avatarData?: string | null;
 };
+function UserAvatar({
+  user,
+}: {
+  user: { fullName: string; avatarData?: string | null };
+}) {
+  const initials = user.fullName
+    .split(" ")
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  return (
+    <span className="table-avatar">
+      {user.avatarData ? <img src={user.avatarData} alt="" /> : initials}
+    </span>
+  );
+}
 type Service = {
   id: number;
   name: string;
@@ -81,8 +105,11 @@ type Service = {
   nameFr?: string;
   nameUr?: string;
   description?: string;
+  imageData?: string;
   status: string;
   createdAt: string;
+  organizationId?: number;
+  organizationName?: string;
 };
 const fmt = (v: string) =>
   v
@@ -175,6 +202,7 @@ export function SuperContent({
 }) {
   if (page === "Dashboard") return <Overview user={user} navigate={navigate} />;
   if (page === "Analytics") return <AnalyticsPage />;
+  if (page === "Accountants & settlements") return <SuperAccountingPage />;
   if (page === "Wallet") return <AnalyticsPage walletOnly />;
   if (page === "Transactions") return <TransactionsPage />;
   if (page === "Payment gateway") return <GatewayPage />;
@@ -186,9 +214,76 @@ export function SuperContent({
   if (page === "All agents") return <UsersPage role="agent" />;
   if (page === "Administrators") return <UsersPage role="admin" />;
   if (page === "Services") return <ServicesPage />;
+  if (page === "Document types") return <DocumentTypesManager superAdmin />;
   if (page === "Audit log") return <AuditPage />;
   return <SettingsPage />;
 }
+function RequestsLineChart({
+  items = [],
+}: {
+  items?: { date: string; count: number }[];
+}) {
+  const max = Math.max(1, ...items.map((item) => Number(item.count)));
+  const points = items.map((item, index) => ({
+    x: items.length === 1 ? 350 : 32 + (index / (items.length - 1)) * 636,
+    y: 205 - (Number(item.count) / max) * 165,
+    ...item,
+  }));
+  const line = points.map((point) => `${point.x},${point.y}`).join(" ");
+  const area = points.length
+    ? `M ${points[0].x} 205 L ${points.map((point) => `${point.x} ${point.y}`).join(" L ")} L ${points.at(-1)?.x} 205 Z`
+    : "";
+  return (
+    <div className="request-line-chart">
+      <div className="request-y-labels">
+        <span>{max}</span>
+        <span>{Math.round(max / 2)}</span>
+        <span>0</span>
+      </div>
+      <svg
+        viewBox="0 0 700 240"
+        preserveAspectRatio="none"
+        aria-label="User requests during the last seven days"
+      >
+        <defs>
+          <linearGradient id="requestArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#0798ad" stopOpacity=".24" />
+            <stop offset="1" stopColor="#0798ad" stopOpacity=".01" />
+          </linearGradient>
+        </defs>
+        <g className="request-grid">
+          <line x1="32" y1="40" x2="668" y2="40" />
+          <line x1="32" y1="122" x2="668" y2="122" />
+          <line x1="32" y1="205" x2="668" y2="205" />
+        </g>
+        {area && <path className="request-area" d={area} />}{" "}
+        {line && <polyline className="request-line" points={line} />}{" "}
+        {points.map((point, index) => (
+          <g
+            className="request-point"
+            style={{ animationDelay: `${0.18 + index * 0.08}s` }}
+            key={point.date}
+          >
+            <circle cx={point.x} cy={point.y} r="5" />
+            <title>{`${point.date}: ${point.count} requests`}</title>
+          </g>
+        ))}
+      </svg>
+      <div className="request-x-labels">
+        {items.map((item) => (
+          <span key={item.date}>
+            {new Date(`${item.date}T00:00:00Z`).toLocaleDateString(undefined, {
+              month: "short",
+              day: "numeric",
+              timeZone: "UTC",
+            })}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Overview({
   user,
   navigate,
@@ -209,7 +304,9 @@ function Overview({
         .catch((e) => setError(e.message)),
     [],
   );
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   const h = new Date().getHours();
   const greet = t(
     h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening",
@@ -254,31 +351,12 @@ function Overview({
         <section className="sa-panel">
           <div className="sa-panel-title">
             <div>
-              <h2>{t("Payments overview")}</h2>
-              <p>{t("Cash, wallet and gateway income")}</p>
+              <h2>{t("User requests")}</h2>
+              <p>{t("Requests received during the last 7 days")}</p>
             </div>
             <Activity />
           </div>
-          <div className="sa-chart-bars">
-            {data?.analytics?.paymentMethods?.length ? (
-              data.analytics.paymentMethods.map((entry: any) => (
-                <i
-                  key={entry.method}
-                  title={`${entry.method}: AED ${Number(entry.amount).toFixed(2)}`}
-                  style={{
-                    height: `${Math.max(4, (Number(entry.amount) / Math.max(1, data.analytics.wallet.totalIncome)) * 100)}%`,
-                  }}
-                />
-              ))
-            ) : (
-              <p className="graph-empty">{t("No transaction data yet")}</p>
-            )}
-          </div>
-          <div className="sa-chart-axis">
-            {data?.analytics?.paymentMethods?.map((entry: any) => (
-              <span key={entry.method}>{t(entry.method)}</span>
-            ))}
-          </div>
+          <RequestsLineChart items={data?.dailyRequests} />
         </section>
         <section className="sa-panel">
           <div className="sa-panel-title">
@@ -294,9 +372,9 @@ function Overview({
                   <CheckCircle2 />
                 </i>
                 <p>
-                  <strong>{e.event_type.replaceAll("_", " ")}</strong>
+                  <strong>{t(e.event_type)}</strong>
                   <span>
-                    {e.actor || "System"} · {fmt(e.created_at)}
+                    {e.actor || t("System")} · {fmt(e.created_at)}
                   </span>
                 </p>
               </div>
@@ -346,7 +424,9 @@ function Companies() {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, [search]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   async function toggle(o: Org) {
     await api(`/api/super-admin/organizations/${o.id}`, {
       method: "PATCH",
@@ -604,7 +684,8 @@ function UsersPage({ role }: { role: "user" | "agent" | "admin" }) {
     [orgs, setOrgs] = useState<Org[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
-    [search, setSearch] = useState("");
+    [search, setSearch] = useState(""),
+    [allocationAgent, setAllocationAgent] = useState<User | null>(null);
   const load = useCallback(() => {
     setLoading(true);
     Promise.all([
@@ -620,7 +701,9 @@ function UsersPage({ role }: { role: "user" | "agent" | "admin" }) {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, [role, search]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   async function status(u: User) {
     await api(`/api/super-admin/users/${u.id}`, {
       method: "PATCH",
@@ -674,22 +757,23 @@ function UsersPage({ role }: { role: "user" | "agent" | "admin" }) {
               {items.map((u) => (
                 <tr key={u.id}>
                   <td>
+                    <UserAvatar user={u} />
                     <strong>{u.fullName}</strong>
                     <small>{u.email || u.phone || "—"}</small>
                   </td>
                   <td>{u.role}</td>
                   <td>
-                    <select
+                    <SearchSelect
                       value={u.organizationId || ""}
-                      onChange={(e) => org(u, e.target.value)}
-                    >
-                      <option value="">—</option>
-                      {orgs.map((o) => (
-                        <option value={o.id} key={o.id}>
-                          {o.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(value) => org(u, value)}
+                      placeholder="—"
+                      searchPlaceholder={t("Search companies…")}
+                      options={orgs.map((o) => ({
+                        value: o.id,
+                        label: o.name,
+                        description: o.email || o.slug,
+                      }))}
+                    />
                     {u.assignedAgent && (
                       <small>
                         {t("Assigned agent")}: {u.assignedAgent}
@@ -703,6 +787,15 @@ function UsersPage({ role }: { role: "user" | "agent" | "admin" }) {
                   </td>
                   <td>{fmt(u.createdAt)}</td>
                   <td>
+                    {role === "agent" && (
+                      <button
+                        className="sa-text-button"
+                        disabled={!u.organizationId}
+                        onClick={() => setAllocationAgent(u)}
+                      >
+                        {t("Allocate services")}
+                      </button>
+                    )}
                     <button
                       className="sa-text-button"
                       onClick={() => status(u)}
@@ -716,23 +809,87 @@ function UsersPage({ role }: { role: "user" | "agent" | "admin" }) {
           </table>
         )}
       </div>
+      {allocationAgent && (
+        <SuperAdminAgentAllocationModal
+          agent={allocationAgent}
+          close={() => setAllocationAgent(null)}
+        />
+      )}
     </>
+  );
+}
+
+function SuperAdminAgentAllocationModal({ agent, close }: { agent: User; close: () => void }) {
+  const { t } = useI18n();
+  const [data, setData] = useState<any>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<any>(`/api/super-admin/agents/${agent.id}/service-allocations`)
+      .then((result) => { setData(result); setSelected(result.subServiceIds); })
+      .catch((reason) => setError(reason.message));
+  }, [agent.id]);
+  async function save() {
+    setBusy(true);
+    setError("");
+    try {
+      await api(`/api/super-admin/agents/${agent.id}/service-allocations`, {
+        method: "PUT",
+        body: JSON.stringify({ subServiceIds: selected }),
+      });
+      close();
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const available = (data?.available || []).map((service: any) => ({
+    ...service,
+    subServices: service.subServices.filter((sub: any) => `${service.name} ${sub.name}`.toLowerCase().includes(search.toLowerCase())),
+  })).filter((service: any) => service.subServices.length);
+  return (
+    <Modal title={`${t("Allocate services")} — ${agent.fullName}`} onClose={close}>
+      <div className="allocation-modal-body">
+        <p>{agent.organizationName || t("Agent company")} · {t("Select one or more services from this company")}</p>
+        <label className="allocation-search"><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("Search services…")} /></label>
+        {error && <p className="form-error">{error}</p>}
+        <div className="allocation-list">
+          {available.map((service: any) => <section key={service.id}><header><strong>{service.name}</strong><button type="button" onClick={() => { const ids = service.subServices.map((sub: any) => Number(sub.id)); setSelected((current) => ids.every((id: number) => current.includes(id)) ? current.filter((id) => !ids.includes(id)) : [...new Set([...current, ...ids])]); }}>{service.subServices.every((sub: any) => selected.includes(Number(sub.id))) ? t("Clear") : t("Select all")}</button></header>{service.subServices.map((sub: any) => <label key={sub.id}><input type="checkbox" checked={selected.includes(Number(sub.id))} onChange={() => setSelected((current) => current.includes(Number(sub.id)) ? current.filter((id) => id !== Number(sub.id)) : [...current, Number(sub.id)])} /><span><strong>{sub.name}</strong><small>{sub.stepCount} {t("workflow steps")}</small></span></label>)}</section>)}
+          {data && !available.length && <div className="sa-state">{t("No matching company services")}</div>}
+        </div>
+      </div>
+      <footer className="modal-footer"><button onClick={close}>{t("Cancel")}</button><button className="sa-primary" disabled={busy} onClick={() => void save()}>{busy ? t("Saving…") : t("Save allocations")}</button></footer>
+    </Modal>
   );
 }
 function ServicesPage() {
   const { t } = useI18n();
   const [items, setItems] = useState<Service[]>([]),
+    [orgs, setOrgs] = useState<Org[]>([]),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
-    [show, setShow] = useState(false);
+    [show, setShow] = useState(false),
+    [editing, setEditing] = useState<Service | null>(null),
+    [workflow, setWorkflow] = useState<Service | null>(null);
   const load = useCallback(() => {
     setLoading(true);
-    api<{ items: Service[] }>("/api/super-admin/services")
-      .then((r) => setItems(r.items))
+    Promise.all([
+      api<{ items: Service[] }>("/api/super-admin/services"),
+      api<{ items: Org[] }>("/api/super-admin/organizations?limit=100"),
+    ])
+      .then(([r, o]) => {
+        setItems(r.items);
+        setOrgs(o.items);
+      })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   async function toggle(s: Service) {
     await api(`/api/super-admin/services/${s.id}`, {
       method: "PATCH",
@@ -740,6 +897,16 @@ function ServicesPage() {
         status: s.status === "active" ? "inactive" : "active",
       }),
     });
+    load();
+  }
+  async function remove(s: Service) {
+    if (
+      !window.confirm(
+        t(`Delete ${s.name}? This also removes its sub-services and steps.`),
+      )
+    )
+      return;
+    await api(`/api/super-admin/services/${s.id}`, { method: "DELETE" });
     load();
   }
   return (
@@ -761,6 +928,7 @@ function ServicesPage() {
             <thead>
               <tr>
                 <th>{t("Service name")}</th>
+                <th>{t("Company")}</th>
                 <th>العربية</th>
                 <th>Français</th>
                 <th>اردو</th>
@@ -772,9 +940,16 @@ function ServicesPage() {
               {items.map((s) => (
                 <tr key={s.id}>
                   <td>
+                    <button
+                      className="sa-text-button"
+                      onClick={() => setEditing(s)}
+                    >
+                      {t("Edit")}
+                    </button>{" "}
                     <strong>{s.name}</strong>
                     <small>{s.description}</small>
                   </td>
+                  <td>{s.organizationName || "—"}</td>
                   <td>{s.nameAr || "—"}</td>
                   <td>{s.nameFr || "—"}</td>
                   <td>{s.nameUr || "—"}</td>
@@ -786,9 +961,21 @@ function ServicesPage() {
                   <td>
                     <button
                       className="sa-text-button"
+                      onClick={() => setWorkflow(s)}
+                    >
+                      {t("Workflow")}
+                    </button>{" "}
+                    <button
+                      className="sa-text-button"
                       onClick={() => toggle(s)}
                     >
                       {t(s.status === "active" ? "Suspend" : "Activate")}
+                    </button>{" "}
+                    <button
+                      className="sa-text-button danger"
+                      onClick={() => remove(s)}
+                    >
+                      {t("Delete")}
                     </button>
                   </td>
                 </tr>
@@ -799,6 +986,7 @@ function ServicesPage() {
       </div>
       {show && (
         <ServiceForm
+          organizations={orgs}
           close={() => setShow(false)}
           done={() => {
             setShow(false);
@@ -806,56 +994,357 @@ function ServicesPage() {
           }}
         />
       )}
+      {editing && (
+        <ServiceForm
+          service={editing}
+          organizations={orgs}
+          close={() => setEditing(null)}
+          done={() => {
+            setEditing(null);
+            load();
+          }}
+        />
+      )}
+      {workflow && (
+        <ServiceWorkflow service={workflow} close={() => setWorkflow(null)} />
+      )}
     </>
   );
 }
-function ServiceForm({ close, done }: { close: () => void; done: () => void }) {
+function ServiceForm({
+  close,
+  done,
+  organizations,
+  service,
+}: {
+  close: () => void;
+  done: () => void;
+  organizations: Org[];
+  service?: Service;
+}) {
   const { t } = useI18n();
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""),
+    [organizationId, setOrganizationId] = useState(
+      String(service?.organizationId || ""),
+    ),
+    [imageData, setImageData] = useState(service?.imageData || "");
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     try {
-      await api("/api/super-admin/services", {
-        method: "POST",
-        body: JSON.stringify(Object.fromEntries(new FormData(e.currentTarget))),
-      });
+      await api(
+        service
+          ? `/api/super-admin/services/${service.id}`
+          : "/api/super-admin/services",
+        {
+          method: service ? "PATCH" : "POST",
+          body: JSON.stringify({
+            ...Object.fromEntries(new FormData(e.currentTarget)),
+            imageData,
+          }),
+        },
+      );
       done();
     } catch (x) {
       setError((x as Error).message);
     }
   }
   return (
-    <Modal title={t("Add service")} onClose={close}>
+    <Modal title={t(service ? "Edit service" : "Add service")} onClose={close}>
       <form className="sa-form" onSubmit={submit}>
         <label>
+          {t("Company")}
+          <SearchSelect
+            name="organizationId"
+            value={organizationId}
+            onChange={setOrganizationId}
+            required
+            placeholder={t("Select company")}
+            searchPlaceholder={t("Search companies…")}
+            options={organizations.map((o) => ({
+              value: o.id,
+              label: o.name,
+              description: o.email || o.slug,
+            }))}
+          />
+        </label>
+        <label>
           {t("Service name")}
-          <input name="name" required />
+          <input name="name" defaultValue={service?.name} required />
         </label>
         <label>
           العربية
-          <input name="nameAr" dir="rtl" />
+          <input name="nameAr" defaultValue={service?.nameAr || ""} dir="rtl" />
         </label>
         <label>
           Français
-          <input name="nameFr" />
+          <input name="nameFr" defaultValue={service?.nameFr || ""} />
         </label>
         <label>
           اردو
-          <input name="nameUr" dir="rtl" />
+          <input name="nameUr" defaultValue={service?.nameUr || ""} dir="rtl" />
         </label>
         <label>
           {t("Description")}
-          <textarea name="description" />
+          <textarea
+            name="description"
+            defaultValue={service?.description || ""}
+          />
         </label>
+        <CatalogImageInput value={imageData} onChange={setImageData} label={t("Service image")} />
         {error && <p className="form-error">{error}</p>}
         <footer>
           <button type="button" onClick={close}>
             {t("Cancel")}
           </button>
-          <button className="sa-primary">{t("Create")}</button>
+          <button className="sa-primary">
+            {t(service ? "Save changes" : "Create")}
+          </button>
         </footer>
       </form>
     </Modal>
+  );
+}
+function ServiceWorkflow({
+  service,
+  close,
+}: {
+  service: Service;
+  close: () => void;
+}) {
+  const { t } = useI18n();
+  const [data, setData] = useState<any>({ subServices: [] }),
+    [documentTypes, setDocumentTypes] = useState<any[]>([]),
+    [busy, setBusy] = useState(true),
+    [error, setError] = useState("");
+  useEffect(() => {
+    Promise.all([
+      api<any>(`/api/super-admin/services/${service.id}/hierarchy`),
+      api<{ items: any[] }>("/api/super-admin/document-types"),
+    ])
+      .then(([hierarchy, types]) => { setData(hierarchy); setDocumentTypes(types.items); })
+      .catch((e) => setError(e.message))
+      .finally(() => setBusy(false));
+  }, [service.id]);
+  const updateSub = (i: number, value: any) =>
+    setData((d: any) => ({
+      ...d,
+      subServices: d.subServices.map((x: any, n: number) =>
+        n === i ? { ...x, ...value } : x,
+      ),
+    }));
+  const removeSub = (i: number) =>
+    setData((d: any) => ({
+      ...d,
+      subServices: d.subServices.filter((_: any, n: number) => n !== i),
+    }));
+  const addStep = (i: number) =>
+    updateSub(i, {
+      steps: [
+        ...(data.subServices[i].steps || []),
+        {
+          name: "",
+          description: "",
+          governmentFee: 0,
+          companyFee: 0,
+          vat: 0,
+          totalPrice: 0,
+          currency: "AED",
+          status: "active",
+          sortOrder: (data.subServices[i].steps || []).length,
+        },
+      ],
+    });
+  const updateStep = (i: number, j: number, value: any) =>
+    updateSub(i, {
+      steps: data.subServices[i].steps.map((x: any, n: number) =>
+        n === j ? { ...x, ...value } : x,
+      ),
+    });
+  async function save() {
+    setError("");
+    setBusy(true);
+    try {
+      await api(`/api/super-admin/services/${service.id}/hierarchy`, {
+        method: "PUT",
+        body: JSON.stringify({
+          subServices: data.subServices.map((s: any, i: number) => ({
+            ...s,
+            sortOrder: i,
+            requestFields: (s.requestFields || []).map((field: any, fieldIndex: number) => ({
+              ...field,
+              placeholder: field.placeholder ?? "",
+              sortOrder: fieldIndex,
+              options: field.fieldType === "select" ? field.options || [] : [],
+            })),
+            steps: (s.steps || []).map((x: any, j: number) => ({
+              ...x,
+              sortOrder: j,
+              totalPrice:
+                Number(x.governmentFee || 0) +
+                Number(x.companyFee || 0) +
+                Number(x.vat || 0),
+            })),
+          })),
+        }),
+      });
+      close();
+    } catch {
+      setError(t("Unable to save changes. Please check the form and try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="sa-modal-backdrop">
+      <section className="sa-modal workflow-modal">
+        <header>
+          <div>
+            <h2>{service.name}</h2>
+            <p>{t("Sub-services, steps and pricing")}</p>
+          </div>
+          <button onClick={close}>×</button>
+        </header>
+        {busy && !data.subServices.length ? (
+          <div className="sa-state">
+            <RefreshCw className="spin" />
+          </div>
+        ) : (
+          <div className="workflow-editor">
+            {data.subServices.map((sub: any, i: number) => (
+              <section key={sub.id || i}>
+                <header>
+                  <input
+                    value={sub.name}
+                    onChange={(e) => updateSub(i, { name: e.target.value })}
+                    placeholder={t("Sub-service name")}
+                  />
+                  <button onClick={() => removeSub(i)}>×</button>
+                </header>
+                <textarea
+                  value={sub.description || ""}
+                  onChange={(e) =>
+                    updateSub(i, { description: e.target.value })
+                  }
+                  placeholder={t("Description")}
+                />
+                <div className="workflow-image">
+                  <CatalogImageInput value={sub.imageData} onChange={(imageData) => updateSub(i, { imageData })} label={t("Sub-service image")} />
+                </div>
+                <div className="request-field-editor">
+                  <header><div><b>{t("Customer request fields")}</b><small>{t("All fields and documents are optional for customers")}</small></div><button onClick={() => updateSub(i, { requestFields: [...(sub.requestFields || []), { label: "", fieldType: "text", placeholder: "", options: [], documentTypeId: null, active: true }] })}><Plus /> {t("Add field")}</button></header>
+                  {(sub.requestFields || []).map((field: any, fieldIndex: number) => <article key={field.id || fieldIndex}>
+                    <input value={field.label} placeholder={t("Field label")} onChange={(event) => updateSub(i, { requestFields: sub.requestFields.map((item: any, index: number) => index === fieldIndex ? { ...item, label: event.target.value } : item) })} />
+                    <select value={field.fieldType} onChange={(event) => updateSub(i, { requestFields: sub.requestFields.map((item: any, index: number) => index === fieldIndex ? { ...item, fieldType: event.target.value, documentTypeId: null } : item) })}><option value="text">{t("Text input")}</option><option value="select">{t("Dropdown")}</option><option value="checkbox">{t("Checkbox")}</option><option value="document">{t("Document")}</option></select>
+                    {field.fieldType === "select" ? <input value={(field.options || []).join(", ")} placeholder={t("Options separated by commas")} onChange={(event) => updateSub(i, { requestFields: sub.requestFields.map((item: any, index: number) => index === fieldIndex ? { ...item, options: event.target.value.split(",").map((value) => value.trim()).filter(Boolean) } : item) })} /> : field.fieldType === "document" ? <select value={field.documentTypeId || ""} onChange={(event) => updateSub(i, { requestFields: sub.requestFields.map((item: any, index: number) => index === fieldIndex ? { ...item, documentTypeId: event.target.value ? Number(event.target.value) : null } : item) })}><option value="">{t("Select document type")}</option>{documentTypes.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select> : <input value={field.placeholder || ""} placeholder={t("Placeholder (optional)")} onChange={(event) => updateSub(i, { requestFields: sub.requestFields.map((item: any, index: number) => index === fieldIndex ? { ...item, placeholder: event.target.value } : item) })} />}
+                    <button aria-label={t("Delete field")} onClick={() => updateSub(i, { requestFields: sub.requestFields.filter((_: any, index: number) => index !== fieldIndex) })}>×</button>
+                  </article>)}
+                </div>
+                <div className="workflow-price-head">
+                  <b>{t("Steps and pricing")}</b>
+                  <button onClick={() => addStep(i)}>
+                    <Plus /> {t("Add step")}
+                  </button>
+                </div>
+                {(sub.steps || []).map((step: any, j: number) => (
+                  <article key={step.id || j}>
+                    <input
+                      value={step.name}
+                      onChange={(e) =>
+                        updateStep(i, j, { name: e.target.value })
+                      }
+                      placeholder={t("Step name")}
+                    />
+                    <label>
+                      {t("Government fee")}
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={step.governmentFee}
+                        onChange={(e) =>
+                          updateStep(i, j, { governmentFee: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      {t("Company fee")}
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={step.companyFee}
+                        onChange={(e) =>
+                          updateStep(i, j, { companyFee: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      {t("VAT")}
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={step.vat}
+                        onChange={(e) =>
+                          updateStep(i, j, { vat: e.target.value })
+                        }
+                      />
+                    </label>
+                    <strong>
+                      AED{" "}
+                      {(
+                        Number(step.governmentFee || 0) +
+                        Number(step.companyFee || 0) +
+                        Number(step.vat || 0)
+                      ).toFixed(2)}
+                    </strong>
+                    <button
+                      onClick={() =>
+                        updateSub(i, {
+                          steps: sub.steps.filter(
+                            (_: any, n: number) => n !== j,
+                          ),
+                        })
+                      }
+                    >
+                      ×
+                    </button>
+                  </article>
+                ))}
+              </section>
+            ))}
+            <button
+              className="add-sub"
+              onClick={() =>
+                setData((d: any) => ({
+                  ...d,
+                  subServices: [
+                    ...d.subServices,
+                    {
+                      name: "",
+                      description: "",
+                      status: "active",
+                      sortOrder: d.subServices.length,
+                      requestFields: [],
+                      steps: [],
+                    },
+                  ],
+                }))
+              }
+            >
+              <Plus /> {t("Add sub-service")}
+            </button>
+            {error && <div className="app-toast error" role="alert"><span>!</span><div><strong>{t("Save failed")}</strong><p>{error}</p></div><button type="button" onClick={() => setError("")} aria-label={t("Dismiss notification")}>×</button></div>}
+            <footer>
+              <button onClick={close}>{t("Cancel")}</button>
+              <button type="button" className="sa-primary workflow-save" disabled={busy} onClick={save}>
+                {busy ? t("Saving…") : t("Save changes")}
+              </button>
+            </footer>
+          </div>
+        )}
+      </section>
+    </div>
   );
 }
 function AuditPage() {
@@ -873,7 +1362,9 @@ function AuditPage() {
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, [search]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   return (
     <>
       <Heading
@@ -897,14 +1388,14 @@ function AuditPage() {
               {items.map((e) => (
                 <tr key={e.id}>
                   <td>
-                    <strong>{e.eventType}</strong>
+                    <strong>{t(e.eventType)}</strong>
                   </td>
                   <td>
-                    {e.actor || "System"}
+                    {e.actor || t("System")}
                     <small>{e.actorEmail}</small>
                   </td>
                   <td>
-                    {e.entityType} #{e.entityId}
+                    {t(e.entityType || "platform")} #{e.entityId}
                   </td>
                   <td>{fmt(e.createdAt)}</td>
                 </tr>

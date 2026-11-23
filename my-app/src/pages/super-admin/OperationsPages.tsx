@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { api, getAccessToken } from "../../api";
 import { useI18n } from "../../i18n/I18nContext";
+import { subscribeRealtime } from "../../realtime";
 type Analytics = {
   wallet: {
     totalIncome: number;
@@ -461,12 +462,19 @@ export function GatewayPage() {
   const { t } = useI18n();
   const [data, setData] = useState<any>(),
     [message, setMessage] = useState(""),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [banks, setBanks] = useState<any[]>([]),
+    [transfers, setTransfers] = useState<any[]>([]);
+  const loadBanking = () => Promise.all([
+    api<{items:any[]}>("/api/super-admin/bank-accounts").then(r=>setBanks(r.items)),
+    api<{items:any[]}>("/api/super-admin/bank-transfers").then(r=>setTransfers(r.items)),
+  ]);
   useEffect(() => {
     api("/api/super-admin/gateway")
       .then(setData)
       .catch((e) => setError(e.message));
   }, []);
+  useEffect(()=>{void loadBanking()},[]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -552,6 +560,17 @@ export function GatewayPage() {
         {message && <p className="sa-success">{message}</p>}
         <button className="sa-primary">{t("Save changes")}</button>
       </form>
+      <section className="bank-admin-card">
+        <h2>Bank Transfer Accounts</h2>
+        <form onSubmit={async event=>{event.preventDefault();const formElement=event.currentTarget;const form=new FormData(formElement);await api("/api/super-admin/bank-accounts",{method:"POST",body:JSON.stringify(Object.fromEntries(form))});formElement.reset();await loadBanking()}}>
+          <input name="bankName" placeholder="Bank name" required/><input name="accountName" placeholder="Account holder name" required/><input name="accountNumber" placeholder="Account number"/><input name="iban" placeholder="IBAN"/><input name="swiftCode" placeholder="SWIFT code"/><input name="instructions" placeholder="Payment instructions"/><button className="sa-primary">Add bank account</button>
+        </form>
+        <div className="bank-admin-list">{banks.map(bank=><article key={bank.id}><div><strong>{bank.bankName}</strong><span>{bank.accountName}</span><small>{bank.iban||bank.accountNumber}</small></div><button onClick={async()=>{await api(`/api/super-admin/bank-accounts/${bank.id}`,{method:"PATCH",body:JSON.stringify({active:!bank.active})});await loadBanking()}}>{bank.active?"Disable":"Enable"}</button></article>)}</div>
+      </section>
+      <section className="bank-admin-card transfer-review-card">
+        <h2>Bank Transfer Reviews</h2>
+        <div className="transfer-review-list">{transfers.map(transfer=><article key={transfer.id}><div><strong>{transfer.customer}</strong><span>{transfer.bankName} · {transfer.accountName}</span><small>AED {Number(transfer.amount).toFixed(2)} · {new Date(transfer.createdAt).toLocaleString()}</small></div><a href={transfer.receiptData} target="_blank" rel="noreferrer">View receipt</a><em className={transfer.status}>{transfer.status}</em>{transfer.status==="pending"&&<span className="transfer-review-actions"><button onClick={async()=>{await api(`/api/super-admin/bank-transfers/${transfer.id}`,{method:"PATCH",body:JSON.stringify({status:"approved"})});await loadBanking()}}>Approve</button><button onClick={async()=>{await api(`/api/super-admin/bank-transfers/${transfer.id}`,{method:"PATCH",body:JSON.stringify({status:"declined"})});await loadBanking()}}>Decline</button></span>}</article>)}</div>
+      </section>
     </>
   );
 }
@@ -559,19 +578,45 @@ export function BackupsPage() {
   const { t } = useI18n();
   const [items, setItems] = useState<any[]>([]),
     [busy, setBusy] = useState(false),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [message, setMessage] = useState("");
   const load = () =>
     api<{ items: any[] }>("/api/super-admin/backups")
       .then((r) => setItems(r.items))
       .catch((e) => setError(e.message));
-  useEffect(load, []);
+  useEffect(() => {
+    void load();
+  }, []);
   async function create() {
     setBusy(true);
+    setError("");
+    setMessage("");
     try {
       await api("/api/super-admin/backups", { method: "POST" });
-      load();
+      await load();
+      setMessage(t("Database and code backups created successfully."));
     } catch (x) {
       setError((x as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function restore(id: number, filename: string) {
+    const confirmation = window.prompt(
+      `${t("This replaces the current database with")} ${filename}.\n${t("Type RESTORE to continue.")}`,
+    );
+    if (confirmation !== "RESTORE") return;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      await api(`/api/super-admin/backups/${id}/restore`, {
+        method: "POST",
+        body: JSON.stringify({ confirmation }),
+      });
+      setMessage(t("Database restored successfully. Please sign in again if your session changed."));
+    } catch (reason) {
+      setError((reason as Error).message);
     } finally {
       setBusy(false);
     }
@@ -589,6 +634,7 @@ export function BackupsPage() {
         </button>
       </div>
       {error && <p className="sa-alert">{error}</p>}
+      {message && <p className="sa-success">{message}</p>}
       <div className="backup-list">
         {items.map((b) => (
           <article key={b.id}>
@@ -596,7 +642,7 @@ export function BackupsPage() {
               <DatabaseBackup />
             </i>
             <div>
-              <strong>Backup #{b.id}</strong>
+              <strong>{b.filename || `Backup #${b.id}`}</strong>
               <span>
                 {new Date(b.createdAt).toLocaleString()} ·{" "}
                 {b.sizeBytes
@@ -610,15 +656,16 @@ export function BackupsPage() {
               {t(b.status)}
             </span>
             {b.status === "ready" && (
-              <a
-                href={`${import.meta.env.VITE_API_URL || "http://localhost:4000"}/api/super-admin/backups/${b.id}/download`}
-                onClick={(e) => {
-                  e.preventDefault();
-                  downloadBackup(b.id);
-                }}
-              >
-                <CloudDownload />
-              </a>
+              <div className="backup-actions">
+                <button title={t("Download")} onClick={() => downloadBackup(b.id, b.filename)}>
+                  <CloudDownload />
+                </button>
+                {b.type === "database" && (
+                  <button title={t("Restore")} disabled={busy} onClick={() => restore(b.id, b.filename)}>
+                    <RefreshCw />
+                  </button>
+                )}
+              </div>
             )}
           </article>
         ))}
@@ -626,7 +673,7 @@ export function BackupsPage() {
     </>
   );
 }
-async function downloadBackup(id: number) {
+async function downloadBackup(id: number, filename?: string) {
   const base = import.meta.env.VITE_API_URL || "http://localhost:4000";
   const token = getAccessToken();
   const r = await fetch(`${base}/api/super-admin/backups/${id}/download`, {
@@ -636,7 +683,7 @@ async function downloadBackup(id: number) {
   const blob = await r.blob();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `phynxa-backup-${id}.json`;
+  a.download = filename || `phynxa-backup-${id}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
@@ -650,6 +697,12 @@ export function NotificationsPage() {
   useEffect(() => {
     load();
   }, []);
+  reactUseEffect(
+    () => subscribeRealtime((event) => {
+      if (event.type === "notification.created") load();
+    }),
+    [],
+  );
   async function read(id: number) {
     await api(`/api/super-admin/notifications/${id}/read`, { method: "PATCH" });
     load();
@@ -684,14 +737,46 @@ export function NotificationsPage() {
 export function AssistantPage() {
   const { t } = useI18n();
   const [items, setItems] = useState<any[]>([]),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [settings, setSettings] = useState<any>(null),
+    [apiKey, setApiKey] = useState(""),
+    [elevenLabsApiKey, setElevenLabsApiKey] = useState(""),
+    [settingsMessage, setSettingsMessage] = useState("");
   const load = () =>
     api<{ items: any[] }>("/api/super-admin/assistant").then((r) =>
       setItems(r.items),
     );
   useEffect(() => {
-    load();
+    void Promise.all([
+      load(),
+      api("/api/super-admin/ai-settings").then(setSettings),
+    ]);
   }, []);
+  async function saveProvider(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setSettingsMessage("");
+    try {
+      const next = await api("/api/super-admin/ai-settings", {
+        method: "PUT",
+        body: JSON.stringify({
+          enabled: Boolean(settings.enabled),
+          provider: settings.provider,
+          model: settings.model,
+          apiKey,
+          ttsProvider: settings.ttsProvider || "default",
+          elevenLabsApiKey,
+          elevenLabsVoiceId: settings.elevenLabsVoiceId || "",
+          elevenLabsModel: settings.elevenLabsModel || "eleven_multilingual_v2",
+        }),
+      });
+      setSettings(next);
+      setApiKey("");
+      setElevenLabsApiKey("");
+      setSettingsMessage("AI provider settings saved securely.");
+    } catch (error) {
+      setSettingsMessage((error as Error).message);
+    }
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget;
@@ -719,6 +804,16 @@ export function AssistantPage() {
           </p>
         </div>
       </div>
+      {settings && <form className="ai-provider-card" onSubmit={saveProvider}>
+        <header><Bot/><div><h2>Customer AI provider</h2><p>Choose OpenAI or Gemini. API keys are encrypted before storage and are never returned to the browser.</p></div><label><input name="enabled" type="checkbox" checked={Boolean(settings.enabled)} onChange={(event) => setSettings({...settings, enabled: event.target.checked})}/> Enabled</label></header>
+        <label>Provider<select name="provider" value={settings.provider} onChange={(event) => setSettings({...settings, provider: event.target.value})}><option value="openai">OpenAI / ChatGPT</option><option value="gemini">Google Gemini</option></select></label>
+        <label>Model<input name="model" value={settings.model} onChange={(event) => setSettings({...settings, model: event.target.value})} placeholder="gpt-4.1-mini or gemini-flash-latest"/></label>
+        <label>API key<input name="apiKey" type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} placeholder={settings.hasApiKey ? "Key saved — leave blank to keep it" : "Paste provider API key"} autoComplete="new-password"/></label>
+        <label>Voice provider<select value={settings.ttsProvider||"default"} onChange={(event)=>setSettings({...settings,ttsProvider:event.target.value})}><option value="default">Current provider voice</option><option value="elevenlabs">ElevenLabs</option></select></label>
+        {settings.ttsProvider==="elevenlabs"&&<><label>ElevenLabs API key<input type="password" value={elevenLabsApiKey} onChange={(event)=>setElevenLabsApiKey(event.target.value)} placeholder={settings.hasElevenLabsApiKey?"Key saved — leave blank to keep it":"Paste ElevenLabs API key"} autoComplete="new-password"/></label><label>ElevenLabs Voice ID<input value={settings.elevenLabsVoiceId||""} onChange={(event)=>setSettings({...settings,elevenLabsVoiceId:event.target.value})} placeholder="Paste the Voice ID from ElevenLabs"/></label><label>ElevenLabs model<select value={settings.elevenLabsModel||"eleven_multilingual_v2"} onChange={(event)=>setSettings({...settings,elevenLabsModel:event.target.value})}><option value="eleven_multilingual_v2">Multilingual v2 — stable quality</option><option value="eleven_flash_v2_5">Flash v2.5 — fast replies</option></select></label></>}
+        <button className="sa-primary">Save AI integration</button>
+        {settingsMessage && <p className="ai-provider-message">{settingsMessage}</p>}
+      </form>}
       <section className="assistant-card">
         <div className="assistant-messages">
           {!items.length && (

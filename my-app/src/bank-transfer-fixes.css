@@ -1,0 +1,8 @@
+.bank-admin-card form button.sa-primary {
+  display: inline-flex;
+  grid-column: 1 / -1;
+}
+
+.bank-admin-card form:has(button.sa-primary)::after {
+  display: none;
+}

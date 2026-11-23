@@ -7,5 +7,7 @@ coverage/
 *.tsbuildinfo
 .expo/
 *.log
+backups/
+.whatsapp-auth/
 .DS_Store
 
