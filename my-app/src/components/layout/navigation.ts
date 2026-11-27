@@ -1,5 +1,6 @@
 import {
   Bell,
+  Globe2,
   Bot,
   Building2,
   CalendarDays,
@@ -25,7 +26,7 @@ export type Role = AuthResponse["user"]["role"];
 export type NavItem = {
   label: string;
   icon: typeof LayoutDashboard;
-  badge?: number;
+  badge?: number | string;
 };
 export type NavGroup = { label?: string; items: NavItem[] };
 export const roleLabels: Record<Role, string> = {
@@ -48,6 +49,7 @@ export const navigation: Record<Role, NavGroup[]> = {
         { label: "Family & staff", icon: UsersRound },
       ],
     },
+    {label:"SERVICES",items:[{label:"Domains & hosting",icon:Globe2,badge:"UpMind"},{label:"Build Your Website",icon:WandSparkles,badge:"AI"},{label:"AI Agent",icon:Bot}]},
     {
       label: "COMMUNICATION",
       items: [
@@ -70,6 +72,7 @@ export const navigation: Record<Role, NavGroup[]> = {
       label: "WORKSPACE",
       items: [
         { label: "My clients", icon: Users },
+        { label: "Referral commissions", icon: WalletCards },
         { label: "Applications", icon: PackageSearch },
         { label: "Documents", icon: FileText },
       ],
@@ -132,6 +135,7 @@ export const navigation: Record<Role, NavGroup[]> = {
       label: "PLATFORM",
       items: [
         { label: "Companies", icon: Building2 },
+        { label: "Hosting providers", icon: Globe2 },
         { label: "All customers", icon: Users },
         { label: "All agents", icon: Headphones },
         { label: "Administrators", icon: ShieldCheck },

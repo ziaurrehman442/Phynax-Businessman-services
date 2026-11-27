@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
 import {
+  Globe as Globe2, Server, Sparkles, PanelsTopLeft,
   FileText,
   FolderUp,
   Headphones,
@@ -29,6 +30,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { api, type AuthResponse } from "../../api";
+import { WebServices, type Order } from "../WebServices";
 import { SearchSelect } from "../../components/SearchSelect";
 import { ServiceExplorer } from "../../components/ServiceExplorer";
 import {
@@ -370,13 +372,16 @@ function CustomerDashboardV2({
   user: AuthResponse["user"];
   navigate: (page: string) => void;
 }) {
-  const [data, setData] = useState<any>(),
+  const [webOrders,setWebOrders]=useState<Order[]>([]);
+  const activeWeb=webOrders.filter(item=>item.status==="active");
+  const [overviewError,setOverviewError]=useState("");
+  const [data, setData] = useState<any>({metrics:{activeRequests:0,totalRequests:0,completedRequests:0,expiringDocuments:0},agents:[],recent:[]}),
     [catalog, setCatalog] = useState<any[]>([]),
     [documents, setDocuments] = useState<any[]>([]),
     [members, setMembers] = useState<any[]>([]),
     [query, setQuery] = useState("");
   useEffect(() => {
-    void Promise.all([
+    void Promise.allSettled([
       api("/api/customer/overview").then(setData),
       api<{ items: any[] }>("/api/customer/services/catalog").then((result) =>
         setCatalog(result.items),
@@ -387,7 +392,7 @@ function CustomerDashboardV2({
       api<{ items: any[] }>("/api/customer/family-members").then((result) =>
         setMembers(result.items),
       ),
-    ]);
+    ]).then(responses=>{if(responses.some(response=>response.status==="rejected"))setOverviewError("Some account details could not be loaded.");});
   }, []);
   if (!data) return <div className="sa-state">Loading…</div>;
   const services = catalog
@@ -408,23 +413,20 @@ function CustomerDashboardV2({
     )
     .slice(0, 3);
   return (
-    <section className="client-home">
-      <header className="client-welcome">
-        <div>
-          <h1>Welcome back, {user.fullName.split(" ")[0]}!</h1>
-          <p>Here is what is happening with your services today.</p>
-        </div>
-      </header>
+    <section className="client-home domain-home">
       <div className="client-layout">
         <main>
+          <WebServices dashboard user={user} navigate={navigate} onOrders={setWebOrders}/>
+          {overviewError&&<p role="status">{overviewError}</p>}
           <article className="client-hero">
             <div>
               <span>PHYNXA SERVICES</span>
               <h2>
-                All Your Visa &amp; Business Services,
+                All Your Business Services
                 <br />
-                Managed in One Place
+                in One Place
               </h2>
+              <p>Domains, Hosting, AI Website Builder<br/>and more — powered by UpMind and Phynxa AI.</p>
               <div>
                 <button onClick={() => navigate("Request service")}>
                   <Plus /> Request New Service
@@ -454,29 +456,15 @@ function CustomerDashboardV2({
               <Search /> Search now
             </button>
           </label>
-          <div
-            className="client-service-orbits"
-            aria-label="Available service categories"
-          >
-            {catalog.slice(0, 8).map((service: any) => (
-              <button
-                key={service.id}
-                title={service.name}
-                onClick={() => navigate("Our services")}
-              >
-                {service.imageData ? (
-                  <img src={service.imageData} alt={service.name} />
-                ) : (
-                  <PackageSearch />
-                )}
-              </button>
-            ))}
+          <div className="domain-tiles">
+            <button onClick={()=>navigate("Domains & hosting")}><Globe2/><span><strong>Domains &amp; Hosting <small>UpMind</small></strong><p>Register domains, get reliable hosting and manage your online presence.</p></span><Server className="tile-art"/><ChevronRight className="tile-arrow"/></button>
+            <button onClick={()=>navigate("Build Your Website")}><Sparkles/><span><strong>Build Your Website with AI <small>AI</small></strong><p>Describe your business and let AI create a stunning website for you.</p></span><PanelsTopLeft className="tile-art"/><ChevronRight className="tile-arrow"/></button>
           </div>
           <div className="client-stats">
             <button onClick={() => navigate("Our services")}>
               <PackageSearch />
               <span>
-                <strong>{data.metrics.activeRequests}</strong>Active services
+                <strong>{data.metrics.activeRequests+activeWeb.length}</strong>Active services
               </span>
             </button>
             <button onClick={() => navigate("Our services")}>
@@ -598,10 +586,11 @@ function CustomerDashboardV2({
           <section>
             <header>
               <h3>My active services</h3>
-              <button onClick={() => navigate("My applications")}>
+              <button onClick={() => navigate(activeWeb.length?"Domains & hosting":"My applications")}>
                 View all
               </button>
             </header>
+            {activeWeb.slice(0,4).map(item=><button className="rail-web" key={item.uuid} onClick={()=>navigate("Domains & hosting")}>{item.kind==="domain"?<Globe2/>:<Server/>}<span><b>{item.kind==="domain"?item.domain:item.label}</b><small>{item.kind==="hosting"?item.domain:"Domain registration"}</small></span><em>Active</em></button>)}
             {activeRequests.slice(0, 4).map((request: any, index: number) => (
               <article className="rail-progress" key={request.id}>
                 <div>
@@ -613,7 +602,7 @@ function CustomerDashboardV2({
                 </div>
               </article>
             ))}
-            {!activeRequests.length && (
+            {!activeWeb.length && !activeRequests.length && (
               <p className="rail-empty">No active applications.</p>
             )}
           </section>

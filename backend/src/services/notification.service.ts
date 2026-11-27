@@ -35,21 +35,33 @@ export async function createNotifications(
       },
     });
     await db.execute(
-      "INSERT IGNORE INTO whatsapp_notification_deliveries(notification_id,user_id,status,next_attempt_at) VALUES (?,?,'pending',UTC_TIMESTAMP(6))",
+      "INSERT IGNORE INTO whatsapp_notification_deliveries(notification_id,user_id,status,next_attempt_at) VALUES (?,?,'pending',NOW(6))",
       [result.insertId, userId],
     );
     void sendPush(userId, title, message, link);
-    void sendWhatsapp(Number(result.insertId), userId, title, message);
+    void sendWhatsapp(Number(result.insertId), userId, title, message).catch(()=>console.warn("Could not update WhatsApp delivery queue."));
   }
 }
 
 async function sendWhatsapp(notificationId: number, userId: number, title: string, message: string) {
+  const [claim]=await db.execute<ResultSetHeader>(
+    "UPDATE whatsapp_notification_deliveries SET next_attempt_at=DATE_ADD(NOW(6),INTERVAL 5 MINUTE) WHERE notification_id=? AND status IN ('pending','retry') AND (next_attempt_at IS NULL OR next_attempt_at<=NOW(6))",
+    [notificationId]);
+  if(!claim.affectedRows)return;
   try {
     const { sendPlatformNotification } = await import("./whatsapp.service.js");
-    const sent = await sendPlatformNotification(userId, title, message);
-    if (!sent) throw new Error("No connected platform WhatsApp sender or recipient phone is available.");
+    const outcome = await sendPlatformNotification(userId, title, message);
+    if(outcome==="missing_recipient" || outcome==="disabled"){
+      await db.execute("UPDATE whatsapp_notification_deliveries SET status='failed',last_error=?,next_attempt_at=NULL WHERE notification_id=?",
+        [outcome==="disabled"?"WhatsApp notifications disabled by recipient.":"No active recipient WhatsApp phone number.",notificationId]);
+      return;
+    }
+    if(outcome==="sender_offline"){
+      await db.execute("UPDATE whatsapp_notification_deliveries SET status='retry',last_error='Waiting for the primary WhatsApp sender.',next_attempt_at=DATE_ADD(NOW(6),INTERVAL 1 MINUTE) WHERE notification_id=?",[notificationId]);
+      return;
+    }
     await db.execute(
-      "UPDATE whatsapp_notification_deliveries SET status='sent',attempts=attempts+1,last_error=NULL,sent_at=UTC_TIMESTAMP(6) WHERE notification_id=?",
+      "UPDATE whatsapp_notification_deliveries SET status='sent',attempts=attempts+1,last_error=NULL,next_attempt_at=NULL,sent_at=NOW(6) WHERE notification_id=?",
       [notificationId],
     );
   } catch (error) {
@@ -57,23 +69,23 @@ async function sendWhatsapp(notificationId: number, userId: number, title: strin
     const permanent = Boolean((error as Error & { permanent?: boolean }).permanent) || /recipient phone number is not registered on WhatsApp/i.test(detail);
     if (!permanent) console.warn("WhatsApp notification delivery error", detail);
     await db.execute(
-      "UPDATE whatsapp_notification_deliveries SET status=IF(? OR attempts>=19,'failed','retry'),attempts=attempts+1,last_error=?,next_attempt_at=IF(?,NULL,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL 1 MINUTE)) WHERE notification_id=? AND status<>'sent'",
-      [permanent ? 1 : 0, detail.slice(0, 500), permanent ? 1 : 0, notificationId],
+      "UPDATE whatsapp_notification_deliveries SET status=IF(? OR attempts>=19,'failed','retry'),attempts=attempts+1,last_error=?,next_attempt_at=IF(status='failed',NULL,DATE_ADD(NOW(6),INTERVAL 1 MINUTE)) WHERE notification_id=? AND status<>'sent'",
+      [permanent ? 1 : 0, detail.slice(0, 500), notificationId],
     );
   }
 }
 
 export async function processPendingWhatsappNotifications() {
   await db.execute(
-    "UPDATE whatsapp_notification_deliveries d JOIN platform_notifications n ON n.id=d.notification_id SET d.status='failed',d.last_error='Skipped stale WhatsApp notification after reconnect.',d.next_attempt_at=NULL WHERE d.status IN ('pending','retry') AND n.created_at<DATE_SUB(UTC_TIMESTAMP(6),INTERVAL 5 MINUTE)",
+    "UPDATE whatsapp_notification_deliveries d JOIN platform_notifications n ON n.id=d.notification_id SET d.status='failed',d.last_error='Skipped stale WhatsApp notification after reconnect.',d.next_attempt_at=NULL WHERE d.status IN ('pending','retry') AND n.created_at<DATE_SUB(NOW(6),INTERVAL 5 MINUTE)",
   );
   const [items] = await db.query<RowDataPacket[]>(
     `SELECT d.notification_id notificationId,d.user_id userId,n.title,n.message
        FROM whatsapp_notification_deliveries d
        JOIN platform_notifications n ON n.id=d.notification_id
       WHERE d.status IN ('pending','retry') AND d.attempts<20
-        AND n.created_at>=DATE_SUB(UTC_TIMESTAMP(6),INTERVAL 5 MINUTE)
-        AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=UTC_TIMESTAMP(6))
+        AND n.created_at>=DATE_SUB(NOW(6),INTERVAL 5 MINUTE)
+        AND (d.next_attempt_at IS NULL OR d.next_attempt_at<=NOW(6))
       ORDER BY d.id LIMIT 50`,
   );
   for (const item of items)

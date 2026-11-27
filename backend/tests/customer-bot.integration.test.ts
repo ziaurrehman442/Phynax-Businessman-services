@@ -1,0 +1,57 @@
+import "dotenv/config";
+import {randomUUID} from "node:crypto";
+import mysql from "mysql2/promise";
+import {readFile} from "node:fs/promises";
+import {expect,it,vi} from "vitest";
+
+const f=vi.hoisted(()=>({answer:vi.fn(),voice:vi.fn(),retrieve:vi.fn(),create:vi.fn()}));
+vi.mock("../src/services/ai-agent.service.js",()=>({knowledgeAnswer:f.answer,synthesizeCustomerReply:f.voice}));
+vi.mock("../src/services/customer.service.js",()=>({stripeGateway:async()=>({stripe:{checkout:{sessions:{create:f.create,retrieve:f.retrieve}}}})}));
+it.skipIf(process.env.TEST_BUILDER_MYSQL!=="1")("meters a shared prepaid bot across channels, retries and formats",async()=>{
+  expect(["localhost","127.0.0.1","::1"]).toContain(process.env.DB_HOST);
+  const database="bot_test_"+randomUUID().replaceAll("-","");
+  const original=process.env.DB_NAME!;
+  const sql=await mysql.createConnection({host:process.env.DB_HOST,user:process.env.DB_USER,password:process.env.DB_PASSWORD,port:Number(process.env.DB_PORT||3306)});
+  let pool:typeof import("../src/database/pool.js").db|undefined;
+  try{
+    await sql.query("CREATE DATABASE ??",[database]);await sql.query("USE ??",[database]);
+    await sql.query("CREATE TABLE users (id BIGINT UNSIGNED PRIMARY KEY)");
+    await sql.query("CREATE TABLE whatsapp_accounts LIKE ??.whatsapp_accounts",[original]);
+    for(const stmt of (await readFile("migrations/043_customer_ai_agents.sql","utf8")).split(/;\s*(?:\r?\n|$)/))if(stmt.trim())await sql.query(stmt);
+    process.env.DB_NAME=database;
+    pool=(await import("../src/database/pool.js")).db;
+    const {dashboard,respond,checkout,reconcile}=await import("../src/services/customer-bot.service.js");
+    await sql.query("INSERT INTO users VALUES (1),(2)");
+    const state=await dashboard(1);
+    expect(state.bot).toMatchObject({text:1,voice:1});
+    await sql.query("UPDATE customer_bots SET website='https://shop.example',knowledge='Open Monday',web_enabled=1,wa_enabled=1");
+    const message={key:state.bot!.widgetKey,origin:"https://shop.example",conversation:randomUUID(),channel:"website" as const,request:randomUUID(),question:"When are you open?"};
+    await expect(respond({...message,origin:"https://other.example"})).rejects.toMatchObject({statusCode:403});
+    await expect(respond(message)).rejects.toMatchObject({statusCode:402});
+    f.create.mockResolvedValue({id:"cs_example",url:"checkout"});
+    await checkout(1,randomUUID(),"/user/ai-agent");
+    expect(f.create.mock.calls[0]?.[0].line_items[0].price_data).toMatchObject({unit_amount:1000,currency:"usd"});
+    await expect(reconcile(2,"cs_example")).rejects.toMatchObject({statusCode:404});
+    f.retrieve.mockResolvedValue({metadata:{purpose:"customer_bot_pack",owner:"1"},payment_status:"paid",currency:"usd",amount_total:1000});
+    await Promise.all([reconcile(1,"cs_example"),reconcile(1,"cs_example")]);
+    expect((await dashboard(1)).credits).toBe(30);
+    f.answer.mockResolvedValue("Monday");f.voice.mockResolvedValue({attachmentData:"data:audio/mpeg;base64,YQ=="});
+    const first=await respond(message);expect(first).toEqual({text:"Monday",audio:"data:audio/mpeg;base64,YQ=="});
+    expect(await respond(message)).toEqual(first);
+    expect((await dashboard(1)).credits).toBe(29);
+    await sql.query("UPDATE customer_bots SET text_enabled=0");
+    const wa={...message,key:undefined,owner:1,channel:"whatsapp" as const};
+    const deliver=vi.fn();
+    await respond(wa,deliver);await respond(wa,deliver);
+    expect(deliver).toHaveBeenCalledTimes(1);expect(deliver.mock.calls[0]?.[0].text).toBeNull();
+    await expect(respond({...wa,request:randomUUID()},async()=>{throw Error("offline")})).rejects.toThrow("offline");
+    expect((await dashboard(1)).credits).toBe(28);
+    await sql.query("UPDATE customer_bots SET text_enabled=1,voice_enabled=0");
+    f.answer.mockRejectedValueOnce(Error("provider failed"));
+    await expect(respond({...message,request:randomUUID()})).rejects.toThrow("provider failed");
+    const replies=await Promise.allSettled(Array.from({length:29},()=>respond({...message,request:randomUUID()})));
+    expect(replies.filter(r=>r.status==="fulfilled")).toHaveLength(28);
+    expect((await dashboard(1)).credits).toBe(0);
+    expect((await dashboard(2)).history).toEqual([]);
+  }finally{process.env.DB_NAME=original;await pool?.end();await sql.query("DROP DATABASE IF EXISTS ??",[database]);await sql.end()}
+},30000);

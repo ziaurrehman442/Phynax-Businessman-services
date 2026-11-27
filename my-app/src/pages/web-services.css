@@ -1,0 +1,122 @@
+.web-services {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 20px;
+  color: #17363c;
+}
+.web-card,
+.web-search {
+  padding: clamp(16px, 3vw, 28px);
+  background: #fff;
+  border: 1px solid #dce9e7;
+  border-radius: 18px;
+}
+.web-search {
+  background:
+    radial-gradient(ellipse at top right, #caf2ed, transparent 55%),
+    linear-gradient(110deg, #f3faff, #f3edfc);
+}
+.web-search > svg {
+  color: #078f82;
+  vertical-align: middle;
+  margin-right: 10px;
+}
+.web-search h2 {
+  display: inline;
+}
+.web-card h2,
+.web-search h2 {
+  font-size: 1.2rem;
+  margin: 0 0 12px;
+}
+.web-card h3 {
+  font-size: 1rem;
+  margin: 18px 0 10px;
+}
+.web-search form,
+.web-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.web-search form {
+  margin-top: 16px;
+}
+.web-search form input {
+  flex: 1;
+  min-width: 160px;
+}
+.web-services input:not([type="checkbox"]),
+.web-services select {
+  padding: 11px;
+  border: 1px solid #cddedc;
+  border-radius: 8px;
+  background: #fff;
+  color: #17363c;
+  font: inherit;
+  max-width: 100%;
+}
+.web-services button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #007e73;
+  color: white;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 15px;
+  cursor: pointer;
+  font: inherit;
+}
+.web-services button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.web-services .web-link {
+  background: transparent;
+  color: #006e65;
+  padding: 10px 0;
+}
+.web-results,
+.web-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(195px, 100%), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.web-results article {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  background: white;
+  border-radius: 12px;
+}
+.web-card label {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.web-card label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+}
+.web-line {
+  justify-content: space-between;
+  padding: 12px 0;
+  border-top: 1px solid #e3ecea;
+}
+.web-line small,
+.web-card small {
+  display: block;
+  color: #516865;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.web-services [role="alert"] {
+  color: #992e28;
+}
+.web-services [role="status"] {
+  color: #066c58;
+}

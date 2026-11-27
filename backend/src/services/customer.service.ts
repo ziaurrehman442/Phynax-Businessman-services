@@ -322,7 +322,7 @@ export async function transactions(userId: number) {
   return { items };
 }
 
-async function stripeGateway() {
+export async function stripeGateway() {
   const [rows] = await db.query<RowDataPacket[]>(
     "SELECT enabled,publishable_key publishableKey,secret_ciphertext secretCiphertext FROM payment_gateway_settings WHERE gateway='stripe' LIMIT 1",
   );

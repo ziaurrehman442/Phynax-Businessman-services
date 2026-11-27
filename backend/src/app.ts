@@ -15,7 +15,9 @@ import { deviceRoutes } from "./routes/device.routes.js";
 import { adminRoutes } from "./routes/admin.routes.js";
 import { agentRoutes } from "./routes/agent.routes.js";
 import { customerRoutes } from "./routes/customer.routes.js";
+import { webServicesRoutes,websitePreviewRoutes } from "./routes/web-services.routes.js";
 import { accountingRoutes } from "./routes/accounting.routes.js";
+import { customerBotRoutes } from "./routes/customer-bot.routes.js";
 import { whatsappRoutes } from "./routes/whatsapp.routes.js";
 export async function buildApp() {
   const app = Fastify({
@@ -48,7 +50,10 @@ export async function buildApp() {
   await app.register(adminRoutes, { prefix: "/api/admin" });
   await app.register(agentRoutes, { prefix: "/api/agent" });
   await app.register(customerRoutes, { prefix: "/api/customer" });
+  await app.register(webServicesRoutes, { prefix: "/api/web-services" });
+  await app.register(websitePreviewRoutes, { prefix: "/api/web-services" });
   await app.register(accountingRoutes, { prefix: "/api/accounting" });
+  await app.register(customerBotRoutes,{prefix:"/api/customer-bot"});
   await app.register(whatsappRoutes, { prefix: "/api/whatsapp" });
   await app.register(communicationRoutes, { prefix: "/api/communications" });
   await app.register(deviceRoutes, { prefix: "/api/devices" });

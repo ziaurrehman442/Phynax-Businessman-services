@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy,Suspense,useCallback, useEffect, useState } from "react";
 import { api, setAccessToken, type AuthResponse } from "./api";
 import AuthPage from "./pages/AuthPage";
 import { AppShell } from "./components/layout/AppShell";
@@ -19,7 +19,13 @@ import "./workflow-editor-fixes.css";
 import "./settings-page-fixes.css";
 import "./agent-charge-errors.css";
 
+const PrivateWebsitePreview=lazy(()=>import("./pages/PrivateWebsitePreview"));
+const isPreview=()=>window.location.pathname.startsWith("/preview/");
 export default function App() {
+  if(isPreview())return <Suspense fallback={<main className="boot">Opening website preview…</main>}><PrivateWebsitePreview/></Suspense>;
+  return <Workspace/>;
+}
+function Workspace() {
   const [auth, setAuth] = useState<AuthResponse | null>(null);
   const [checking, setChecking] = useState(true);
   const [activePage, setActivePage] = useState("Dashboard");
@@ -38,7 +44,7 @@ export default function App() {
         );
         const nextPage = requestedPage || "Dashboard";
         setActivePage(nextPage);
-        if (!requestedPage) {
+        if (!requestedPage && !isPreview()) {
           window.history.replaceState(
             {},
             "",
@@ -50,7 +56,7 @@ export default function App() {
         if (!active) return;
         setAccessToken(null);
         setAuth(null);
-        if (window.location.pathname !== "/login") {
+        if (window.location.pathname !== "/login" && !isPreview()) {
           window.history.replaceState({}, "", "/login");
         }
       })
@@ -68,6 +74,7 @@ export default function App() {
     setAccessToken(value.accessToken);
     setAuth(value);
     setActivePage("Dashboard");
+    if(isPreview())return;
     window.history.replaceState(
       {},
       "",
@@ -94,6 +101,7 @@ export default function App() {
   useEffect(() => {
     if (!auth) return;
     const handlePopState = () => {
+      if(isPreview())return;
       const page = pageFromPath(auth.user.role, window.location.pathname);
       if (page) {
         setActivePage(page);
@@ -130,6 +138,7 @@ export default function App() {
   );
 }
 const superDescriptions: Record<string, string> = {
+  "Hosting providers":"Manage domain registrars, hosting offers and agent commissions.",
   Dashboard: "Platform control center",
   Companies: "View and manage every organization on Phynxa.",
   "All customers": "Manage platform users and company ownership.",
@@ -168,6 +177,7 @@ const adminDescriptions: Record<string, string> = {
   Settings: "Company and profile configuration.",
 };
 const agentDescriptions: Record<string, string> = {
+  "Referral commissions":"Your domain and hosting referral earnings.",
   Dashboard: "Your assigned workload and progress.",
   "My clients": "Customers assigned to you.",
   Applications: "Process services step by step.",
@@ -177,6 +187,8 @@ const agentDescriptions: Record<string, string> = {
 };
 const accountantDescriptions:Record<string,string>={Dashboard:"Collections, commission and settlement overview.",Settlements:"Company settlement schedules and history.",Transactions:"Accounting transaction activity.",Settings:"Profile and notification settings."};
 const userDescriptions: Record<string, string> = {
+  "Build Your Website":"Describe your business, preview a website and download your draft.",
+  "Domains & hosting":"Search domain names and manage your hosting.",
   Dashboard: "Your services, documents and account activity.",
   "Our services": "Explore services available to your account.",
   "My applications": "Track your submitted service requests.",

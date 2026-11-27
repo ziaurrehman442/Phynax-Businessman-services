@@ -13,6 +13,7 @@ import type { FastifyRequest } from "fastify";
 import { db } from "../database/pool.js";
 import { publishToUsers } from "./realtime.service.js";
 import { createNotifications } from "./notification.service.js";
+import { respond as customerBotReply } from "./customer-bot.service.js";
 import { createWhatsappAiReply } from "./whatsapp-ai.service.js";
 import { transcribeCustomerVoice } from "./ai-agent.service.js";
 import { synthesizeCustomerReply } from "./ai-agent.service.js";
@@ -36,7 +37,6 @@ function windowsSafeLocalAuth(options: ConstructorParameters<typeof LocalAuth>[0
 type Auth = FastifyRequest["auth"];
 type State = "INITIALIZING" | "SCAN_QR" | "CONNECTED" | "DISCONNECTED";
 const clients = new Map<number, InstanceType<typeof Client>>();
-const recoveryAttempts = new Map<number, number>();
 const intentionalStops = new Set<number>();
 const activeVoiceWorkers = new Set<number>();
 const startingClients = new Set<number>();
@@ -59,7 +59,9 @@ function publicWhatsappError(error: string | null) {
   if (error === "LOGOUT") return "WhatsApp was logged out from the linked phone. Generate a QR code to connect it again.";
   if (/browser is already running|userDataDir|could not be terminated|no running instance of the task/i.test(error))
     return null;
-  if (/ERR_CONNECTION_TIMED_OUT|ERR_NETWORK_CHANGED|ERR_INTERNET_DISCONNECTED|web\.whatsapp\.com/i.test(error))
+  if (/ERR_(?:CONNECTION_)?TIMED_OUT/i.test(error))
+    return "The browser timed out connecting to WhatsApp Web. Generate a new QR code to try again.";
+  if (/ERR_NETWORK_CHANGED|ERR_INTERNET_DISCONNECTED|web\.whatsapp\.com/i.test(error))
     return null;
   if (/Target closed|Session closed|Protocol error|Execution context was destroyed/i.test(error))
     return "The WhatsApp connection restarted. Please generate a new QR code if it does not reconnect.";
@@ -112,7 +114,7 @@ async function recipients(account: any) {
     );
     return r.map((x) => Number(x.id));
   }
-  if (account.account_type === "agent") return [Number(account.owner_user_id)];
+  if (["agent","customer_bot"].includes(account.account_type)) return [Number(account.owner_user_id)];
   const [r] = await db.query<RowDataPacket[]>(
     "SELECT id FROM users WHERE organization_id=? AND role IN ('admin','accountant') AND status='active'",
     [account.organization_id],
@@ -123,6 +125,10 @@ async function notifyConnectionEvent(account: any, state: "connected" | "disconn
   const accountId = Number(account.id);
   if (notifiedConnectionState.get(accountId) === state) return;
   notifiedConnectionState.set(accountId, state);
+  if(account.account_type==="customer_bot"){
+    await createNotifications([Number(account.owner_user_id)],"system","AI agent WhatsApp "+state,state==="connected"?"Your business assistant is connected.":"Open AI Agent to reconnect your number.","AI Agent");
+    return;
+  }
   const targetUsers = new Set(await recipients(account));
   const [portalAdmins] = await db.query<RowDataPacket[]>(
     `SELECT id FROM users
@@ -279,12 +285,13 @@ async function synchronizeWhatsappHistory(client: InstanceType<typeof Client>, a
     console.warn("WhatsApp history synchronization failed", errorMessage(error));
   }
 }
-async function boot(account: any) {
+async function boot(account: any, attempt = 0) {
   const accountId = Number(account.id);
   if (clients.has(accountId) || startingClients.has(accountId)) return;
   startingClients.add(accountId);
   await update(account, "INITIALIZING");
   const client = new Client({
+    authTimeoutMs: 0,
     authStrategy: windowsSafeLocalAuth({
       clientId: account.session_key,
       dataPath: whatsappAuthPath,
@@ -292,6 +299,8 @@ async function boot(account: any) {
     }),
     puppeteer: {
       headless: true,
+      timeout: 0,
+      protocolTimeout: 0,
       args: ["--no-sandbox", "--disable-setuid-sandbox"],
     },
   });
@@ -316,14 +325,46 @@ async function boot(account: any) {
       logoutRecoveries.delete(accountId);
     }
   }
-  client.on("qr", async (qr) =>
-    (startingClients.delete(accountId), update(
-      account,
-      "SCAN_QR",
-      await QRCode.toDataURL(qr, { width: 320, margin: 2 }),
-    )),
-  );
+  let watchLoginPage = true;
+  let lastPageQr = "";
+  async function publishQr(qr: string, fromPage = false) {
+    const data = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
+    if (clients.get(accountId) !== client || (fromPage && !watchLoginPage)) return;
+    startingClients.delete(accountId);
+    await update(account, "SCAN_QR", data);
+  }
+  async function readLoginPageQr() {
+    if (!watchLoginPage || clients.get(accountId) !== client) return;
+    try {
+      // The phone-camera login page can render its QR before loading
+      // WAWebSocketModel, which the library needs to emit its own qr event.
+      const qr = await client.pupPage?.evaluate(() => {
+        if (location.origin !== "https://web.whatsapp.com") return null;
+        const canvas = document.querySelector("[data-ref] canvas");
+        return canvas?.getClientRects().length
+          ? canvas.closest("[data-ref]")?.getAttribute("data-ref")
+          : null;
+      });
+      if (qr && qr !== lastPageQr) {
+        await publishQr(qr, true);
+        lastPageQr = qr;
+      }
+    } catch (error) {
+      if (watchLoginPage && clients.get(accountId) === client && !/Execution context was destroyed|Target closed|Session closed|detached Frame/i.test(errorMessage(error)))
+        console.warn("Could not read the WhatsApp login QR", errorMessage(error));
+    }
+    if (watchLoginPage && clients.get(accountId) === client)
+      setTimeout(() => void readLoginPageQr(), 1000);
+  }
+  void readLoginPageQr();
+  client.on("qr", async (qr) => {
+    watchLoginPage = false;
+    await publishQr(qr);
+  });
+  client.on("authenticated", () => { watchLoginPage = false; });
   client.on("ready", async () => {
+    watchLoginPage = false;
+    if (clients.get(accountId) !== client) return;
     startingClients.delete(accountId);
     liveMessageSince.set(accountId, Date.now());
     const number = normalizePhone(client.info?.wid?.user || "");
@@ -333,9 +374,11 @@ async function boot(account: any) {
     ]);
     await update(account, "CONNECTED");
     void notifyConnectionEvent({ ...account, phone_e164: number || account.phone_e164 }, "connected");
-    void synchronizeWhatsappHistory(client, account);
+    if(account.account_type!=="customer_bot") void synchronizeWhatsappHistory(client, account);
   });
   client.on("disconnected", async (reason) => {
+    watchLoginPage = false;
+    if (clients.get(accountId) !== client) return;
     startingClients.delete(accountId);
     const disconnectReason = String(reason || "DISCONNECTED");
     if (disconnectReason !== "LOGOUT") clients.delete(accountId);
@@ -345,12 +388,14 @@ async function boot(account: any) {
     if (disconnectReason === "LOGOUT") void recoverLoggedOutSession();
   });
   client.on("auth_failure", async (reason) => {
+    watchLoginPage = false;
+    if (clients.get(accountId) !== client) return;
     startingClients.delete(accountId);
     await update(account, "DISCONNECTED", null, String(reason).slice(0, 500));
     void notifyConnectionEvent(account, "disconnected", "AUTH_FAILURE");
   });
   client.on("message_create", async (msg) => {
-    if (!msg.fromMe) return;
+    if (!msg.fromMe || account.account_type==="customer_bot") return;
     try {
       await persistWhatsappMessage(client, account, msg, "manual");
     } catch (error) {
@@ -364,6 +409,25 @@ async function boot(account: any) {
       // They are not customer messages and must never become "[text]" or
       // trigger an AI reply to an old contact.
       if (!String(msg.body || "").trim() && !msg.hasMedia) return;
+      if(account.account_type==="customer_bot"){
+        if(!msg.from.endsWith("@c.us")&&!msg.from.endsWith("@lid"))return;
+        if(Number(msg.timestamp||0)*1000 < (liveMessageSince.get(accountId)||Date.now())-2000)return;
+        const question=String(msg.body||"").trim();
+        if(!question || question.length>4000)return;
+        await customerBotReply({channel:"whatsapp",owner:Number(account.owner_user_id),conversation:msg.from,request:msg.id._serialized,question},async reply=>{
+          if(reply.text)await client.sendMessage(msg.from,reply.text);
+          if(reply.audio){
+            try{
+              const converted=await whatsappVoiceMedia(reply.audio);
+              await client.sendMessage(msg.from,converted.media,{sendAudioAsVoice:true});
+            }catch(error){
+              if(!reply.text)throw error;
+              console.warn("Customer bot voice delivery failed after text delivery",accountId);
+            }
+          }
+        });
+        return;
+      }
       const rawPhone = normalizePhone(msg.from.split("@")[0] || "");
       const phone = await canonicalMessagePhone(client, msg.from);
       if (!phone) return;
@@ -446,55 +510,36 @@ async function boot(account: any) {
       });
     }
   });
-  client
-    .initialize()
-    .catch(async (error) => {
-      const detail = errorMessage(error);
-      clients.delete(accountId);
-      startingClients.delete(accountId);
-      const retryable = /browser is already running|userDataDir|ERR_CONNECTION_TIMED_OUT|ERR_NETWORK_CHANGED|ERR_INTERNET_DISCONNECTED/i.test(detail);
-      if (retryable) {
-        intentionalStops.add(accountId);
-        await client.destroy().catch(() => undefined);
-        intentionalStops.delete(accountId);
-        void update(account, "INITIALIZING", null, null);
-        setTimeout(() => void boot(account), /ERR_/i.test(detail) ? 15_000 : 5_000);
+  async function startupFailed(error: unknown) {
+    if (clients.get(accountId) !== client) return;
+    const detail = errorMessage(error);
+    const transient = /browser is already running|userDataDir|ERR_NETWORK_CHANGED|ERR_INTERNET_DISCONNECTED/i.test(detail);
+    clients.delete(accountId);
+    startingClients.add(accountId);
+    try {
+      await client.destroy().catch(() => undefined);
+      if (transient && attempt < 2) {
+        await update(account, "INITIALIZING");
+        await new Promise((resolve) => setTimeout(resolve, /ERR_/i.test(detail) ? 15_000 : 5_000));
+      } else {
+        await update(account, "DISCONNECTED", null, detail);
         return;
       }
-      return update(account, "DISCONNECTED", null, detail);
-    });
-}
-async function recoverStuckClient(account: any) {
-  const id = Number(account.id);
-  const [rows] = await db.query<RowDataPacket[]>(
-    "SELECT status FROM whatsapp_accounts WHERE id=?",
-    [id],
-  );
-  if (rows[0]?.status !== "INITIALIZING") return;
-  const attempts = recoveryAttempts.get(id) || 0;
-  if (attempts >= 2) {
-    await update(
-      account,
-      "DISCONNECTED",
-      null,
-      "WhatsApp Web could not finish restoring the saved session. Restart this account or scan a new QR code.",
-    );
-    return;
+    } finally {
+      startingClients.delete(accountId);
+    }
+    void boot(account, attempt + 1);
   }
-  recoveryAttempts.set(id, attempts + 1);
-  const client = clients.get(id);
-  clients.delete(id);
-  await client?.destroy().catch(() => undefined);
-  await update(
-    account,
-    "DISCONNECTED",
-    null,
-    "WhatsApp Web startup timed out. Reconnecting automatically…",
-  );
-  setTimeout(() => {
-    void boot(account);
-    setTimeout(() => void recoverStuckClient(account), 60_000);
-  }, 3000);
+  void client.initialize().catch(startupFailed);
+}
+export async function connectCustomerBot(auth:Auth){
+  const key="customer-bot-"+auth.userId;
+  await db.execute("INSERT INTO whatsapp_accounts(account_type,owner_user_id,session_key,display_name,created_by,status) VALUES('customer_bot',?,?,'Website and WhatsApp assistant',?,'INITIALIZING') ON DUPLICATE KEY UPDATE session_key=VALUES(session_key)",[auth.userId,key,auth.userId]);
+  const [rows]=await db.query<RowDataPacket[]>("SELECT * FROM whatsapp_accounts WHERE session_key=? AND owner_user_id=?",[key,auth.userId]);
+  const account=rows[0]!;
+  if(account.status==="DISCONNECTED")return relink(auth,account.id);
+  if(account.status!=="CONNECTED")void boot(account);
+  return {id:account.id};
 }
 export async function initializeWhatsapp() {
   const [rows] = await db.query<RowDataPacket[]>(
@@ -502,10 +547,9 @@ export async function initializeWhatsapp() {
   );
   for (const row of rows) {
     void boot(row);
-    setTimeout(() => void recoverStuckClient(row), 60_000);
   }
 }
-export async function processPendingWhatsappVoices(){const[accounts]=await db.query<RowDataPacket[]>("SELECT * FROM whatsapp_accounts WHERE status='CONNECTED'");for(const account of accounts){const client=clients.get(Number(account.id));if(client)await recoverMissingVoiceReplies(client,account)}}
+export async function processPendingWhatsappVoices(){const[accounts]=await db.query<RowDataPacket[]>("SELECT * FROM whatsapp_accounts WHERE status='CONNECTED' AND account_type<>'customer_bot'");for(const account of accounts){const client=clients.get(Number(account.id));if(client)await recoverMissingVoiceReplies(client,account)}}
 export async function shutdownWhatsapp() {
   await Promise.all(
     [...clients.values()].map((client) =>
@@ -515,6 +559,7 @@ export async function shutdownWhatsapp() {
   clients.clear();
 }
 function permitted(auth: Auth, account: any) {
+  if(account.account_type==="customer_bot")return auth.role==="user" && Number(account.owner_user_id)===auth.userId;
   if (auth.role === "super_admin") return true;
   if (account.account_type === "agent")
     return (
@@ -529,7 +574,7 @@ function permitted(auth: Auth, account: any) {
 }
 export async function list(auth: Auth) {
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT a.id,a.account_type accountType,a.is_primary_notification_sender primaryNotificationSender,a.organization_id organizationId,a.owner_user_id ownerUserId,a.display_name displayName,a.phone_e164 phone,a.status,a.qr_data qrData,a.auto_reply_enabled autoReplyEnabled,a.knowledge_text knowledge,a.last_error lastError,o.name organization,u.full_name ownerName FROM whatsapp_accounts a LEFT JOIN organizations o ON o.id=a.organization_id LEFT JOIN users u ON u.id=a.owner_user_id ${auth.role === "super_admin" ? "" : auth.role === "agent" ? "WHERE a.owner_user_id=?" : "WHERE a.organization_id=?"} ORDER BY a.id`,
+    `SELECT a.id,a.account_type accountType,a.is_primary_notification_sender primaryNotificationSender,a.organization_id organizationId,a.owner_user_id ownerUserId,a.display_name displayName,a.phone_e164 phone,a.status,a.qr_data qrData,a.auto_reply_enabled autoReplyEnabled,a.knowledge_text knowledge,a.last_error lastError,o.name organization,u.full_name ownerName FROM whatsapp_accounts a LEFT JOIN organizations o ON o.id=a.organization_id LEFT JOIN users u ON u.id=a.owner_user_id WHERE a.account_type<>'customer_bot' ${auth.role === "super_admin" ? "" : auth.role === "agent" ? "AND a.owner_user_id=?" : "AND a.organization_id=?"} ORDER BY a.id`,
     auth.role === "super_admin"
       ? []
       : [auth.role === "agent" ? auth.userId : auth.organizationId],
@@ -736,17 +781,21 @@ export async function sendPlatformNotification(
   message: string,
 ) {
   const [users] = await db.query<RowDataPacket[]>(
-    "SELECT phone_e164 phone FROM users WHERE id=? AND status='active' AND deleted_at IS NULL",
+    `SELECT COALESCE(NULLIF(p.whatsapp_e164,''),u.phone_e164) phone,
+     JSON_UNQUOTE(JSON_EXTRACT(p.notification_preferences,'$.whatsapp')) preference
+     FROM users u LEFT JOIN user_profiles p ON p.user_id=u.id
+     WHERE u.id=? AND u.status='active' AND u.deleted_at IS NULL`,
     [userId],
   );
   const phone = normalizePhone(String(users[0]?.phone || ""));
-  if (!phone) return false;
+  if (users[0]?.preference === "false") return "disabled";
+  if (!phone) return "missing_recipient";
   const [rows] = await db.query<RowDataPacket[]>(
     "SELECT id FROM whatsapp_accounts WHERE account_type='platform' AND is_primary_notification_sender=1 AND status='CONNECTED' ORDER BY id LIMIT 1",
   );
-  if (!rows[0]) return false;
+  if (!rows[0]) return "sender_offline";
   const client = clients.get(Number(rows[0].id));
-  if (!client) return false;
+  if (!client) return "sender_offline";
   const chatId = await resolveNotificationChatId(client, Number(rows[0].id), phone, userId, true);
   if (!chatId) throw Object.assign(new Error("WhatsApp notification skipped because this recipient has not started a chat with Phynxa."), { permanent: true });
   try {
@@ -757,7 +806,7 @@ export async function sendPlatformNotification(
       throw Object.assign(new Error("The recipient phone number is not registered on WhatsApp."), { permanent: true });
     throw error;
   }
-  return true;
+  return "sent";
 }
 export async function relink(auth: Auth, id: number) {
   const [rows] = await db.query<RowDataPacket[]>(
@@ -772,7 +821,6 @@ export async function relink(auth: Auth, id: number) {
   if (startingClients.has(id) || intentionalStops.has(id)) return { relinking: true };
   const client = clients.get(id);
   clients.delete(id);
-  recoveryAttempts.delete(id);
   intentionalStops.add(id);
   if (client) {
     await client.destroy().catch(() => undefined);
@@ -796,7 +844,6 @@ export async function relink(auth: Auth, id: number) {
   setTimeout(() => {
     intentionalStops.delete(id);
     void boot(account);
-    setTimeout(() => void recoverStuckClient(account), 60_000);
   }, 1500);
   return { relinking: true };
 }

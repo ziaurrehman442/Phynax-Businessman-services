@@ -68,14 +68,11 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
     [dragging, setDragging] = useState(false),
     [recording, setRecording] = useState(false),
     [recordingSeconds, setRecordingSeconds] = useState(0),
-    [qrOpen, setQrOpen] = useState(false),
-    [qrSeconds, setQrSeconds] = useState(20),
-    [modalQr, setModalQr] = useState("");
+    [qrOpen, setQrOpen] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderStreamRef = useRef<MediaStream | null>(null);
   const recordingTimerRef = useRef<number | null>(null);
   const qrRefreshInFlightRef = useRef(false);
-  const waitingForQrRef = useRef(false);
   const account = useMemo(
     () => accounts.find((item) => item.id === selected),
     [accounts, selected],
@@ -143,24 +140,7 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
   useEffect(() => {
     if (qrOpen && account?.status === "CONNECTED") setQrOpen(false);
   }, [qrOpen, account?.status]);
-  useEffect(() => {
-    if (!qrOpen || !account?.qrData || account.qrData === modalQr) return;
-    setModalQr(account.qrData);
-    setQrSeconds(20);
-    waitingForQrRef.current = false;
-  }, [qrOpen, account?.qrData, modalQr]);
-  useEffect(() => {
-    if (!qrOpen || !account || account.status === "CONNECTED" || !modalQr) return;
-    const timer = window.setInterval(() => {
-      setQrSeconds((seconds) => {
-        if (seconds <= 1) {
-          return 0;
-        }
-        return seconds - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [qrOpen, account?.id, account?.status, modalQr]);
+  const modalQr = account?.status === "SCAN_QR" ? account.qrData : undefined;
   useEffect(() => () => {
     if (recordingTimerRef.current) window.clearInterval(recordingTimerRef.current);
     recorderRef.current?.stop();
@@ -179,7 +159,7 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
                 ? {
                     ...item,
                     status: data.status || item.status,
-                    qrData: data.qrData || item.qrData,
+                    qrData: data.qrData,
                     lastError: data.lastError,
                   }
                 : item,
@@ -314,18 +294,7 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
       await api(`/api/whatsapp/accounts/${account.id}/relink`, {
         method: "POST",
       });
-      setAccounts((items) =>
-        items.map((item) =>
-          item.id === account.id
-            ? {
-                ...item,
-                status: "INITIALIZING",
-                lastError: undefined,
-              }
-            : item,
-        ),
-      );
-      setError("");
+      await loadAccounts();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -334,11 +303,8 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
     }
   }
   async function openQr() {
-    setModalQr(account?.qrData || "");
-    waitingForQrRef.current = false;
     setQrOpen(true);
-    setQrSeconds(20);
-    await relink();
+    if (account?.status === "DISCONNECTED") await relink();
   }
   return (
     <section className="wa-page">
@@ -362,8 +328,10 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
       {showCreate && (
         <CreateAccount
           user={user}
-          onDone={() => {
+          onDone={(id) => {
             setShowCreate(false);
+            setSelected(id);
+            setQrOpen(true);
             void loadAccounts();
           }}
         />
@@ -434,8 +402,8 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
                     <QrCode size={28} />
                     <h3>Scan with WhatsApp</h3>
                     <p>
-                      Open WhatsApp → Linked devices → Link a device. The
-                      session stays signed in after restart.
+                      Scan with your phone camera and open the WhatsApp link. If your camera
+                      shows no link, scan from WhatsApp under Linked devices → Link a device.
                     </p>
                   </div>
                   <img
@@ -592,14 +560,14 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
           <button className="wa-qr-backdrop" type="button" aria-label="Close QR window" onClick={()=>setQrOpen(false)}/>
           <div className="wa-qr-dialog">
             <header>
-              <div><span><QrCode size={20}/></span><div><h2>Link {account.displayName}</h2><p>Scan this code from WhatsApp on your phone</p></div></div>
+              <div><span><QrCode size={20}/></span><div><h2>Link {account.displayName}</h2><p>Scan with the phone that owns this WhatsApp number.</p></div></div>
               <button type="button" onClick={()=>setQrOpen(false)} aria-label="Close"><X size={20}/></button>
             </header>
-            <div className="wa-qr-steps"><strong>1</strong><span>Open WhatsApp</span><i>→</i><strong>2</strong><span>Linked devices</span><i>→</i><strong>3</strong><span>Link a device</span></div>
+            <div className="wa-qr-steps">Scan with your phone camera and open the WhatsApp link. If your camera shows no link, use WhatsApp → Linked devices → Link a device.</div>
             <div className="wa-qr-code-wrap">
-              {modalQr ? <img src={modalQr} alt="WhatsApp authentication QR code"/> : <div className="wa-qr-loading"><RefreshCw/><strong>Generating secure QR code…</strong></div>}
+              {modalQr ? <img src={modalQr} alt="WhatsApp authentication QR code"/> : <div className="wa-qr-loading"><RefreshCw/><strong>{account.status === "DISCONNECTED" ? account.lastError || "Connection closed. Refresh the QR code to try again." : "Generating secure QR code…"}</strong></div>}
             </div>
-            <button className="wa-qr-now" type="button" onClick={()=>{waitingForQrRef.current=true;void relink(false)}}><RefreshCw size={17}/> Refresh QR</button>
+            <button className="wa-qr-now" type="button" disabled={account.status === "INITIALIZING"} onClick={()=>void relink(false)}><RefreshCw size={17}/> Refresh QR</button>
             <small>The popup closes automatically when WhatsApp connects.</small>
           </div>
         </div>
@@ -635,7 +603,7 @@ function CreateAccount({
   onDone,
 }: {
   user: AuthResponse["user"];
-  onDone: () => void;
+  onDone: (id: number) => void;
 }) {
   const [type, setType] = useState<Account["accountType"]>(
       user.role === "agent"
@@ -651,7 +619,7 @@ function CreateAccount({
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
-      await api("/api/whatsapp/accounts", {
+      const created = await api<{ id: number }>("/api/whatsapp/accounts", {
         method: "POST",
         body: JSON.stringify({
           accountType: type,
@@ -661,7 +629,7 @@ function CreateAccount({
           autoReplyEnabled: false,
         }),
       });
-      onDone();
+      onDone(created.id);
     } catch (e) {
       setError((e as Error).message);
     }

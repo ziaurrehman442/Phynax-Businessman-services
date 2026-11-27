@@ -566,6 +566,29 @@ async function askModel(settings: Awaited<ReturnType<typeof providerSettings>>, 
   return parseDecision(text);
 }
 
+export async function generateWebsiteCode(instructions:string,prompt:string,schema:Record<string,unknown>) {
+  const settings=await providerSettings();
+  let content:string|undefined|null, tokens:number|undefined;
+  if(settings.provider==="openai"){
+    const client=new OpenAI({apiKey:settings.apiKey,timeout:120000,maxRetries:0});
+    const result=await client.chat.completions.create({model:settings.model,max_completion_tokens:12000,
+      response_format:{type:"json_schema",json_schema:{name:"website_change",strict:true,schema}},messages:[{role:"system",content:instructions},{role:"user",content:prompt}]});
+    if(result.choices[0]?.finish_reason==="length")throw Object.assign(new Error("The AI reached its output limit."),{code:"builder_output_limit"});
+    content=result.choices[0]?.message.content;
+    tokens=result.usage?.total_tokens;
+  }else{
+    const client=new GoogleGenAI({apiKey:settings.apiKey,httpOptions:{apiVersion:"v1beta",timeout:120000}});
+    const result=await client.models.generateContent({model:settings.model,contents:prompt,config:{
+      responseMimeType:"application/json",responseJsonSchema:schema,systemInstruction:instructions,maxOutputTokens:12000}});
+    if(result.candidates?.[0]?.finishReason==="MAX_TOKENS")throw Object.assign(new Error("The AI reached its output limit."),{code:"builder_output_limit"});
+    content=result.text;
+    tokens=result.usageMetadata?.totalTokenCount;
+  }
+  if(!content || !tokens || !Number.isSafeInteger(tokens) || tokens<1)
+    throw new Error("The website provider did not return a metered result.");
+  return {output:JSON.parse(content),tokens};
+}
+
 const agentPolicy = `You are Phynxa's private AI workspace assistant for a signed-in service agent.
 SCOPE AND PRIVACY:
 - Use only the supplied agentContext. It contains only requests assigned to this agent. Never expose or infer other agents, customers, members, or requests.
@@ -836,3 +859,10 @@ export async function runCustomerAgent(
   }
   return { ...decision, actionResult };
 }
+export async function knowledgeAnswer(name:string,knowledge:string,message:string,history:{question:string;answer:string}[]){
+  const instructions="You are the public business assistant for the supplied business. Answer the visitor in their language using only the supplied public business knowledge. If it does not cover their question, say so. Do not claim to perform actions. Return JSON with reply, action set to none, and empty args.";
+  const decision=await askModel(await providerSettings(),JSON.stringify({name,knowledge,history,message}),undefined,instructions);
+  if(!decision.reply.trim()) throw new Error("The AI returned an empty answer.");
+  return decision.reply.trim().slice(0,3000);
+}
+

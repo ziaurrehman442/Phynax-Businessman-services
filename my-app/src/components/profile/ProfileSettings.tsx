@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Camera, X } from "lucide-react";
 import { api } from "../../api";
+import { Commissions } from "../../pages/WebServices";
 import { useI18n, type Language } from "../../i18n/I18nContext";
 export type Profile = {
   id: number;
@@ -101,6 +102,7 @@ export function ProfileSettings({
           </button>
         </header>
         <form className="sa-form" onSubmit={submit}>
+          {profile.role==="agent" && <Commissions compact/>}
           <div className="profile-photo-row">
             <button
               className="profile-photo"
