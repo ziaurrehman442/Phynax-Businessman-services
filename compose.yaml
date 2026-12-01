@@ -1,0 +1,62 @@
+name: mymindyard
+services:
+  db:
+    image: mariadb:11.4
+    command: ["--max-allowed-packet=64M"]
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: mymindyard
+      MARIADB_USER: mymindyard
+      MARIADB_PASSWORD: ${DB_PASSWORD:?Run deploy/install.sh}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Run deploy/install.sh}
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+  api:
+    build: { context: ., target: api }
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      APP_ORIGIN: https://mymindyard.com
+      DB_HOST: db
+      DB_USER: mymindyard
+      DB_NAME: mymindyard
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?}
+      REFRESH_TOKEN_PEPPER: ${REFRESH_TOKEN_PEPPER:?}
+      OTP_PEPPER: ${OTP_PEPPER:?}
+    volumes:
+      - storage:/app/backend/storage
+      - uploads:/app/backend/upload
+      - whatsapp:/app/backend/.whatsapp-auth
+      - whatsapp-cache:/app/backend/.wwebjs_cache
+      - backups:/app/backups
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  web:
+    build: { context: ., target: web }
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    ports: ["80:80", "443:443"]
+    volumes:
+      - certificates:/data
+      - caddy-config:/config
+volumes:
+  database:
+  storage:
+  uploads:
+  whatsapp:
+  whatsapp-cache:
+  backups:
+  certificates:
+  caddy-config:

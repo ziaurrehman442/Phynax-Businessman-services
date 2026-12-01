@@ -15,7 +15,7 @@ const schema = z.object({
   JWT_ACCESS_SECRET: z.string().min(32),
   REFRESH_TOKEN_PEPPER: z.string().min(32),
   OTP_PEPPER: z.string().min(32),
-  GOOGLE_CLIENT_ID: z.string().min(10),
+  GOOGLE_CLIENT_ID: z.string().min(10).optional(),
   OTP_PROVIDER_URL: z.string().url().optional().or(z.literal("")),
   OTP_PROVIDER_TOKEN: z.string().optional(),
   ELEVENLABS_API_KEY: z.string().optional().default(""),

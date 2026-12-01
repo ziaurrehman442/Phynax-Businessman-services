@@ -27,7 +27,11 @@ export async function ensureDatabaseCapacity() {
     password: config.DB_PASSWORD,
   });
   try {
-    await connection.query("SET GLOBAL max_allowed_packet=67108864");
+    const [rows] = await connection.query<mysql.RowDataPacket[]>(
+      "SELECT @@global.max_allowed_packet AS capacity",
+    );
+    if (Number(rows[0]?.capacity) < 67108864)
+      await connection.query("SET GLOBAL max_allowed_packet=67108864");
   } finally {
     await connection.end();
   }

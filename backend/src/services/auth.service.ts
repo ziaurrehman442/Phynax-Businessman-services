@@ -248,6 +248,8 @@ export async function googleLogin(
   req: FastifyRequest,
   reply: FastifyReply,
 ) {
+  if (!config.GOOGLE_CLIENT_ID)
+    throw Object.assign(new Error("Google sign-in is disabled."), { statusCode: 503 });
   const ticket = await google.verifyIdToken({
     idToken: credential,
     audience: config.GOOGLE_CLIENT_ID,

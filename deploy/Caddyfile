@@ -1,0 +1,10 @@
+mymindyard.com {
+	root * /srv
+	encode zstd gzip
+	try_files {path} /index.html
+	file_server
+}
+
+backend.mymindyard.com {
+	reverse_proxy api:4000
+}
