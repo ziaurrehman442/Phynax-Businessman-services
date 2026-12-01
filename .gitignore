@@ -11,3 +11,5 @@ backups/
 .whatsapp-auth/
 .DS_Store
 
+backend/storage/
+backend/upload/

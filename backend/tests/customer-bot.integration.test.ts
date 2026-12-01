@@ -18,6 +18,7 @@ it.skipIf(process.env.TEST_BUILDER_MYSQL!=="1")("meters a shared prepaid bot acr
     await sql.query("CREATE TABLE users (id BIGINT UNSIGNED PRIMARY KEY)");
     await sql.query("CREATE TABLE whatsapp_accounts LIKE ??.whatsapp_accounts",[original]);
     for(const stmt of (await readFile("migrations/043_customer_ai_agents.sql","utf8")).split(/;\s*(?:\r?\n|$)/))if(stmt.trim())await sql.query(stmt);
+    await sql.query(await readFile("migrations/044_customer_widget_color.sql","utf8"));
     process.env.DB_NAME=database;
     pool=(await import("../src/database/pool.js")).db;
     const {dashboard,respond,checkout,reconcile}=await import("../src/services/customer-bot.service.js");

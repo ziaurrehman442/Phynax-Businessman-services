@@ -17,7 +17,7 @@ import {
   X,
   WifiOff,
 } from "lucide-react";
-import { api, type AuthResponse } from "../api";
+import { api, messageImageUrl, type AuthResponse } from "../api";
 import { subscribeRealtime } from "../realtime";
 
 type Account = {
@@ -579,7 +579,7 @@ export function WhatsappPage({ user }: { user: AuthResponse["user"] }) {
 function MediaMessage({message}:{message:Message}) {
   if (!message.attachmentData) return null;
   if (message.messageType === "audio" || message.attachmentMime?.startsWith("audio/")) return <audio controls preload="metadata" src={message.attachmentData}/>;
-  if (message.messageType === "image" || message.attachmentMime?.startsWith("image/")) return <a href={message.attachmentData} download={message.attachmentName}><img className="wa-media-image" src={message.attachmentData} alt={message.attachmentName || "WhatsApp image"}/></a>;
+  if (message.messageType === "image" || message.attachmentMime?.startsWith("image/")) return <a href={messageImageUrl(message.attachmentData)} download={message.attachmentName}><img className="wa-media-image" src={messageImageUrl(message.attachmentData)} alt={message.attachmentName || "WhatsApp image"}/></a>;
   if (message.messageType === "video" || message.attachmentMime?.startsWith("video/")) return <video controls preload="metadata" src={message.attachmentData}/>;
   return <a className="wa-document" href={message.attachmentData} download={message.attachmentName || "WhatsApp file"}><FileText size={18}/>{message.attachmentName || "Download document"}</a>;
 }

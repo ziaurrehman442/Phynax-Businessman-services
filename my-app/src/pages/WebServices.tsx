@@ -37,12 +37,9 @@ type Configuration = {
   provider_id: string;
   category_id: string;
 };
-type AdminOffer = Offer & {
-  enabled: number;
-  configuration_id: string;
-  provider_id: string;
-  category_id: string;
-  commission_pct: number;
+type ProviderGroup = {
+  category:string; config?:Configuration;
+  packages:{productId:string;label:string;sku:string;issue:string;offer?:{id:number;enabled:boolean;commission:number};rates:{months:number;currency:string;amount:number}[]}[];
 };
 const money = (amount: number) =>
   new Intl.NumberFormat("en-AE", { style: "currency", currency: "AED" }).format(
@@ -334,22 +331,21 @@ export function WebServices({
 }
 
 export function ProviderManagement() {
-  const [configs, setConfigs] = useState<Configuration[]>([]),
-    [offers, setOffers] = useState<AdminOffer[]>([]),
+  const [groups,setGroups] = useState<ProviderGroup[]>([]),
+    [domain,setDomain] = useState(""),
+    [domainResults,setDomainResults] = useState<Pick<Result,"domain"|"available"|"premium">[]>(),
+    [searchError,setSearchError] = useState(""),
     [orders, setOrders] = useState<Order[]>([]),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false);
   const refresh = () =>
     Promise.all([
-      api<AdminOffer[]>(root + "/admin/offers").then(setOffers),
+      api<ProviderGroup[]>(root + "/admin/catalog").then(setGroups),
       api<Order[]>(root + "/admin/orders").then(setOrders),
     ]);
   useEffect(() => {
     refresh().catch((e) => setError(e.message));
-    api<Configuration[]>(root + "/admin/configurations")
-      .then(setConfigs)
-      .catch((e) => setError(e.message));
   }, []);
   async function change(path: string, body: unknown, method = "POST") {
     setBusy(true);
@@ -365,130 +361,41 @@ export function ProviderManagement() {
       setBusy(false);
     }
   }
-  function save(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const c = configs.find((v) => v.id === f.get("config"));
-    if (!c) return;
-    void change("/admin/offers", {
-      kind: f.get("kind"),
-      label: f.get("label"),
-      sku: f.get("sku"),
-      category_id: c.category_id,
-      provider_id: c.provider_id,
-      configuration_id: c.id,
-      price: Number(f.get("price")),
-      commission_pct: Number(f.get("commission")),
-      enabled: f.get("enabled") === "on",
-    });
-  }
   return (
     <div className="web-services">
       <section className="web-card">
         <h2>Upmind providers</h2>
-        {configs.map((c) => (
-          <div className="web-line" key={c.id}>
-            <span>
-              <b>{c.name}</b>
-              <small>
-                {c.category} · {c.provider}
-              </small>
-            </span>
-            {offers.some((o) => o.configuration_id === c.id) && (
-              <button
-                disabled={busy}
-                onClick={() =>
-                  change(
-                    "/admin/configurations/" + encodeURIComponent(c.id),
-                    {
-                      enabled: !offers.some(
-                        (o) => o.configuration_id === c.id && o.enabled,
-                      ),
-                    },
-                    "PATCH",
-                  )
-                }
-              >
-                {offers.some((o) => o.configuration_id === c.id && o.enabled)
-                  ? "Disable provider"
-                  : "Enable provider"}
-              </button>
-            )}
-          </div>
-        ))}
-        <h3>Add or update an offer</h3>
-        <form onSubmit={save}>
-          <div className="web-fields">
-            <label>
-              Upmind configuration
-              <select required name="config">
-                <option value="">Select a provider</option>
-                {configs.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Service
-              <select name="kind">
-                <option value="domain">Domain registration</option>
-                <option value="hosting">Web hosting</option>
-              </select>
-            </label>
-            <label>
-              Customer-facing name
-              <input required name="label" placeholder="NameSilo .com" />
-            </label>
-            <label>
-              Extension or hosting package identifier
-              <input required name="sku" placeholder="com" />
-            </label>
-            <label>
-              First-year price (AED)
-              <input required type="number" step=".01" min=".01" name="price" />
-            </label>
-            <label>
-              Agent commission (%)
-              <input
-                required
-                type="number"
-                step=".01"
-                min="0"
-                max="100"
-                defaultValue="0"
-                name="commission"
-              />
-            </label>
-          </div>
-          <label>
-            <input type="checkbox" name="enabled" /> Enable sales
-          </label>
-          <button disabled={busy || !configs.length}>Save offer</button>
-        </form>
+        <p>Packages and prices come from Upmind. Customer checkout uses the annual AED price.</p>
+        <button disabled={busy} onClick={async()=>{setBusy(true);setError("");try{await refresh()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}}>Refresh from Upmind</button>
       </section>
-      <section className="web-card">
-        <h2>Service offers</h2>
-        {offers.map((o) => (
-          <div className="web-line" key={o.id}>
-            <span>
-              {o.label}
-              <small>
-                {o.sku} · {money(o.price)} · {o.commission_pct}% commission
-              </small>
-            </span>
-            <button
-              disabled={busy}
-              onClick={() =>
-                change("/admin/offers", { ...o, enabled: !o.enabled })
-              }
-            >
-              {o.enabled ? "Disable" : "Enable"}
-            </button>
-          </div>
-        ))}
-      </section>
+      {groups.map(group=><section key={group.category} className="web-card">
+        <h2>{group.category}</h2>
+        <p>{group.config ? group.config.provider + " ? " + group.config.name : "Set an enabled default provider in Upmind."}</p>
+        {!group.packages.length && <p>No products returned by Upmind.</p>}
+        {group.packages.map(p=><div className="web-line" key={p.productId}><span><b>{p.label}</b>
+          <small>{p.rates.map(r=>r.currency+" "+r.amount.toFixed(2)+" / "+(r.months?r.months+" months":"one time")).join(" ? ") || "No customer prices in Upmind."}</small>
+          <small>{p.issue || (p.offer?.enabled?"Available for checkout":"Sales disabled")}</small></span>
+          {p.offer && <form key={p.offer.id+"-"+p.offer.enabled+"-"+p.offer.commission} onSubmit={e=>{
+            e.preventDefault(); const fields = new FormData(e.currentTarget);
+            void change("/admin/offers/"+p.offer!.id,{enabled:fields.has("enabled"),commission:Number(fields.get("commission"))},"PATCH");
+          }}><label><input type="checkbox" name="enabled" defaultChecked={p.offer.enabled}/>Enable sales</label>
+          <label>Agent commission (%)<input type="number" name="commission" required min="0" max="100" step=".01" defaultValue={p.offer.commission}/></label>
+          <button disabled={busy}>Save sales settings</button></form>}</div>)}
+        {group.category==="Domain Names" && <form onSubmit={async e=>{
+          e.preventDefault();setBusy(true);setSearchError("");setDomainResults(undefined);
+          try {
+            const response = await api<{results:Pick<Result,"domain"|"available"|"premium">[]}>(root+"/admin/domain-check?domain="+encodeURIComponent(domain));
+            setDomainResults(response.results);
+          } catch(e){setSearchError((e as Error).message)} finally{setBusy(false)}
+        }}><label>Search domains<input value={domain} required maxLength={253} disabled={busy} placeholder="nexa or nexa.com" onChange={e=>{setDomain(e.target.value);setDomainResults(undefined);setSearchError("")}}/></label>
+          <button disabled={busy}>Search domains</button>
+          {searchError && <p role="alert">{searchError}</p>}
+          {domainResults && <div aria-live="polite">
+            {!domainResults.some(r=>r.available) && <p>No available domains found for this search.</p>}
+            {domainResults.map(r=><div className="web-line" key={r.domain}><strong>{r.domain}</strong><span>{r.available?(r.premium?"Available (premium)":"Available"):"Unavailable"}</span></div>)}
+          </div>}
+        </form>}
+      </section>)}
       <section className="web-card">
         <h2>Provisioning queue</h2>
         {!orders.length && <p>No orders awaiting provisioning.</p>}

@@ -22,9 +22,9 @@ export function DomainFinder({userId,offers,onSelect,onReset}:{userId:number;off
  const plans=offers.filter(o=>o.kind==="domain"),host=offers.find(o=>o.kind==="hosting");
  const sample=(term.trim().split(".")[0]||"brightauras").toLowerCase();
  type Card={domain:string;offer?:Offer;result?:Result;bundle?:boolean};
- const base:Card[]=results?results.map(r=>({domain:r.domain,result:r,offer:r})):(plans.length?plans.map(o=>({domain:sample+"."+o.sku,offer:o})):["org","com","ae","co"].map(tld=>({domain:sample+"."+tld})));
+ const base:Card[]=results?results.map(r=>({domain:r.domain,result:r,offer:r})):plans.map(o=>({domain:sample+"."+o.sku,offer:o}));
  const cards=tab==="Premium Domains"?base.filter(c=>c.result?.premium):[...base];
- if(tab==="Results"&&cards[0]&&(host||!results))cards.splice(1,0,{...cards[0],bundle:true});
+ if(tab==="Results"&&cards[0]&&host)cards.splice(1,0,{...cards[0],bundle:true});
  return <section className="finder"><div className="finder-globe" aria-hidden="true"><Globe2/><b>WWW</b></div>
  <header><Globe2/><div><h2>Find Your Perfect <em>Domain</em></h2><p>Search for a domain name, check availability and register it in seconds.</p></div></header>
  <form onSubmit={e=>{e.preventDefault();void lookup(term);}}><Search/><input aria-label="Domain name" value={term} onChange={e=>setTerm(e.target.value)} placeholder="brightauras" required maxLength={253}/>{term&&<button type="button" className="clear" aria-label="Clear search" onClick={()=>{setTerm("");setResults(undefined);setError("");onReset();}}><X/></button>}<button disabled={pending}>{pending?"Searching…":"Search Domains"}</button></form>
@@ -32,11 +32,11 @@ export function DomainFinder({userId,offers,onSelect,onReset}:{userId:number;off
  {error&&<p role="alert">{error}</p>}
  {tab==="History"||tab==="Favorites"?<div className="finder-list">{(tab==="History"?history:favorites).map(v=><button disabled={pending} key={v} onClick={()=>lookup(v)}><Search/>{v}</button>)}{!(tab==="History"?history:favorites).length&&<p>{tab==="History"?"Your searches will appear here.":"Tap a heart to save a domain."}</p>}</div>:
  <div className="finder-slide"><div ref={rail} className="finder-cards">{cards.map((c,i)=>{
- const r=c.result,price=c.offer?.price;const disabled=pending||(r&&!r.available)||Boolean(c.bundle&&r&&!host);
+ const r=c.result,price=c.offer?.price;const disabled=pending||(r&&(!r.available||r.premium||!r.id))||Boolean(c.bundle&&r&&!host);
  return <article key={(c.offer?.id||c.domain)+"-"+i} className={i<2?"featured":""}><div className="finder-tags">{i<2&&<small>{c.bundle?"DOMAIN + HOSTING":r?.premium?"PREMIUM DOMAIN":r?.available?"AVAILABLE":"DOMAIN NAME"}</small>}<button type="button" aria-label={(favorites.includes(c.domain)?"Remove favorite ":"Save favorite ")+c.domain} aria-pressed={favorites.includes(c.domain)} onClick={()=>save("favorites",favorites.includes(c.domain)?favorites.filter(v=>v!==c.domain):[c.domain,...favorites])}><Heart fill={favorites.includes(c.domain)?"currentColor":"none"}/></button></div>
  <h3>{c.bundle?c.domain.split(".")[0]:c.domain}</h3>{c.bundle&&<div className="finder-chips"><b>.{c.domain.split(".").slice(1).join(".")}</b><b>{host?.label||"Hosting"}</b></div>}
  <p>{r?.premium?"Premium pricing":price!==undefined&&(!c.bundle||host)?<><strong>{amount(price+(c.bundle?host?.price||0:0))}</strong> / first year</>:c.bundle?"Domain & hosting options":"Check availability"}</p>
- <button className="finder-buy" disabled={!!disabled} onClick={()=>r?onSelect(r,c.bundle&&host?host.id:0):lookup(c.domain)}>{i===0?<ShoppingCart/>:<Layers3/>}{r?(r.available?(c.bundle?"Get Bundle":i===0?"Register Domain":"Register"):"Unavailable"):(c.bundle?"Check bundle":"Check domain")}</button></article>;
+ <button className="finder-buy" disabled={!!disabled} onClick={()=>r?onSelect(r,c.bundle&&host?host.id:0):lookup(c.domain)}>{i===0?<ShoppingCart/>:<Layers3/>}{r?(r.premium?"Premium domain":r.available&&!r.id?"Registration not offered":r.available?(c.bundle?"Get Bundle":i===0?"Register Domain":"Register"):"Unavailable"):(c.bundle?"Check bundle":"Check domain")}</button></article>;
  })}{!cards.length&&<p>{tab==="Premium Domains"?"No premium domains in these search results.":"No matching domain offers are on sale."}</p>}</div>{cards.length>3&&<button className="finder-next" aria-label="Scroll domain options" onClick={()=>rail.current?.scrollBy({left:240,behavior:"smooth"})}><ChevronRight/></button>}</div>}</section>;
 }
 

@@ -85,3 +85,11 @@ Chat attachments are limited to 8 MB in the web client and to the server allow-l
 - Backup downloads contain sensitive operational data. Store downloaded files in encrypted, access-controlled storage and apply a retention policy.
 - Migration `017_complete_system_backups.sql` adds backup type, filename, and ZIP support.
 
+
+## Backend image storage
+
+Uploaded images live in `backend/upload`, grouped by purpose in folders such as `profiles`, `documents`, `receipts`, and `catalog`. Set `IMAGE_STORAGE_DIR` to an absolute path to use another permanent disk. All backend instances using the same database must have access to the same image directory. Keep this directory private and include it alongside the database in infrastructure backups.
+
+Run `npm run migrate:images -w backend` with older backend processes stopped when upgrading an existing installation. The regular backend migration command also performs this step. Each record is verified against the file before the database update commits. The migration can be rerun after interruption.
+
+New JPEG, PNG, and WebP uploads are optimized on the backend. Display photos keep their format and use a maximum long edge of 768 pixels for profiles, 1600 for catalog images, and 2400 elsewhere. Documents, receipts, audit images, and QR codes use lossless compression only. Smaller files and animations are kept as uploaded. To optimize existing disk-backed records, run `npm run compress:images -w backend`. Existing files are retained so outstanding signed URLs remain valid. The private `.compression-v1` folder prevents repeat encoding.

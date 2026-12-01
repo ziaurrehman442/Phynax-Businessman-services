@@ -19,7 +19,7 @@ import {
   UserRound,
   Video,
 } from "lucide-react";
-import { api, type AuthResponse } from "../api";
+import { api, messageImageUrl, type AuthResponse } from "../api";
 import { subscribeRealtime } from "../realtime";
 
 type Contact = {
@@ -355,7 +355,7 @@ function Media({
     return (
       <img
         className="message-media image"
-        src={item.attachmentData}
+        src={messageImageUrl(item.attachmentData)}
         alt={item.attachmentName || "Attachment"}
       />
     );

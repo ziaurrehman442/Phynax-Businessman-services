@@ -1,3 +1,4 @@
+import { storeImage } from "../database/images.js";
 import type { FastifyRequest } from "fastify";
 import type { RowDataPacket } from "mysql2";
 import { db } from "../database/pool.js";
@@ -35,7 +36,7 @@ export async function updateProfile(
     await connection.execute(
       `INSERT INTO user_profiles (user_id,avatar_data,locale,notification_preferences,whatsapp_e164) VALUES (?,?,?,?,?)
        ON DUPLICATE KEY UPDATE avatar_data=VALUES(avatar_data),locale=VALUES(locale),notification_preferences=COALESCE(VALUES(notification_preferences),notification_preferences),whatsapp_e164=COALESCE(VALUES(whatsapp_e164),whatsapp_e164)`,
-      [userId, data.avatarData ?? null, data.locale, data.notificationPreferences ? JSON.stringify(data.notificationPreferences) : null, data.whatsappPhone ?? null],
+      [userId, await storeImage(data.avatarData, "profiles"), data.locale, data.notificationPreferences ? JSON.stringify(data.notificationPreferences) : null, data.whatsappPhone ?? null],
     );
     if (data.whatsappPhone !== undefined)
       await connection.execute("UPDATE user_profiles SET whatsapp_e164=? WHERE user_id=?", [data.whatsappPhone, userId]);

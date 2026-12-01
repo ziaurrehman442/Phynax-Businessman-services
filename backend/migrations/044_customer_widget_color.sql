@@ -1,0 +1,1 @@
+ALTER TABLE customer_bots ADD COLUMN widget_color CHAR(7) NOT NULL DEFAULT '#087569';

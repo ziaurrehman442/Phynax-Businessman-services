@@ -1,3 +1,4 @@
+import { migrateImages } from "./migrate-images.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,4 +34,8 @@ for (const file of (await fs.readdir(dir))
     connection.release();
   }
 }
-await db.end();
+try {
+  console.log("Image records migrated:", await migrateImages());
+} finally {
+  await db.end();
+}

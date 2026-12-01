@@ -9,11 +9,11 @@ import {
   requireSuperAdmin,
 } from "../middleware/auth.middleware.js";
 import {
-  domainStatus,
+  searchDomains,
   checkout,
-  domainName,
   fail,
-  offer,
+  liveOffers,
+  providerCatalog,
   purchase,
   settle,
   configurations,
@@ -40,41 +40,17 @@ export async function webServicesRoutes(app: FastifyInstance) {
     req=>runBuilderJob(req.auth.userId,jobInput.parse(req.body)));
   app.post("/builder/images",customer,req=>editImage(req.auth.userId,uploadInput.parse(req.body)));
   app.get("/offers", customer, async () => {
-    const [rows] = await db.query(
-      "SELECT id,kind,label,sku,price FROM web_offers WHERE enabled=1 ORDER BY kind,price",
-    );
-    return rows;
+    return (await liveOffers()).map(({id,kind,sku,label,price}) => ({id,kind,sku,label,price}));
   });
   app.get("/search", customer, async (req) => {
-    const { name } = z
-      .object({ name: z.string().trim().toLowerCase().min(1).max(253) })
-      .parse(req.query);
-    const [rows] = await db.query<
-      (RowDataPacket & {
-        sku: string;
-        id: number;
-        price: number;
-        label: string;
-      })[]
-    >(
-      "SELECT id,sku,price,label FROM web_offers WHERE enabled=1 AND kind='domain' ORDER BY price",
-    );
-    const results = rows
-      .map((row) => ({
-        ...row,
-        domain: domainName.parse(
-          name.includes(".") ? name : name + "." + row.sku,
-        ),
-      }))
-      .filter((row) => row.domain.split(".").slice(1).join(".") === row.sku);
-    const checks = new Map<string, ReturnType<typeof domainStatus>>();
-    return Promise.all(
-      results.map(async (row) => {
-        if (!checks.has(row.domain))
-          checks.set(row.domain, domainStatus(row.domain));
-        return { ...row, ...await checks.get(row.domain) };
-      }),
-    );
+    const {name} = req.query as {name?:string};
+    const results = await searchDomains(name);
+    if (!results.length) return [];
+    const offers = (await liveOffers()).filter(o => o.kind === "domain");
+    return results.map(result => {
+      const offer = offers.find(o => o.sku === result.sku);
+      return {...result, kind:"domain", id:offer?.id ?? 0, label:offer?.label ?? result.domain, price:offer?.price};
+    });
   });
   app.post("/orders", customer, (req) =>
     checkout(req.auth.userId, purchase.parse(req.body)),
@@ -104,41 +80,21 @@ export async function webServicesRoutes(app: FastifyInstance) {
     };
   });
   app.get("/admin/configurations", admin, configurations);
-  app.get("/admin/offers", admin, async () => {
-    const [rows] = await db.query(
-      "SELECT * FROM web_offers ORDER BY kind,label",
-    );
-    return rows;
+  app.get("/admin/catalog", admin, async () => {
+    const groups = await providerCatalog();
+    const offers = await liveOffers(groups, true);
+    return groups.map(g => ({...g,packages:g.packages.map(p => ({...p,offer:offers.find(o => o.productId === p.productId)}))}));
   });
-  app.post("/admin/offers", admin, async (req) => {
-    const data = offer.parse(req.body);
-    await db.execute(
-      `INSERT INTO web_offers(kind,label,configuration_id,provider_id,category_id,sku,price,commission_pct,enabled)
-  VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE label=VALUES(label),price=VALUES(price),commission_pct=VALUES(commission_pct),enabled=VALUES(enabled)`,
-      [
-        data.kind,
-        data.label,
-        data.configuration_id,
-        data.provider_id,
-        data.category_id,
-        data.sku,
-        data.price,
-        data.commission_pct,
-        data.enabled,
-      ],
-    );
-    return { saved: true };
+  app.patch("/admin/offers/:id", admin, async req => {
+    const {id} = z.object({id:z.coerce.number().int().positive()}).parse(req.params);
+    const {enabled,commission} = z.object({enabled:z.boolean(),commission:z.number().min(0).max(100)}).parse(req.body);
+    await db.execute("UPDATE web_offers SET enabled=?,commission_pct=? WHERE id=?", [enabled,commission,id]);
+    return {saved:true};
   });
-  app.patch("/admin/configurations/:id", admin, async (req) => {
-    const { id } = z
-      .object({ id: z.string().min(1).max(100) })
-      .parse(req.params);
-    const { enabled } = z.object({ enabled: z.boolean() }).parse(req.body);
-    await db.execute(
-      "UPDATE web_offers SET enabled=? WHERE configuration_id=?",
-      [enabled, id],
-    );
-    return { enabled };
+  app.get("/admin/domain-check", admin, async req => {
+    const {domain} = req.query as {domain?:string};
+    const results = await searchDomains(domain);
+    return {results, ...(domain?.includes(".") && results.length === 1 ? results[0] : {})};
   });
   app.get("/admin/orders", admin, async () => {
     const [rows] = await db.query(

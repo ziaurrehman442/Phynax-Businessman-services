@@ -1,6 +1,8 @@
+import { attachmentUrl } from "../routes/message-images.routes.js";
+import { storeImage } from "../database/images.js";
 import type { FastifyRequest } from "fastify";
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
-import { db } from "../database/pool.js";
+import { db, rawDb } from "../database/pool.js";
 import { createNotifications } from "./notification.service.js";
 import { publishToUsers } from "./realtime.service.js";
 import { runCustomerAgent, synthesizeCustomerReply } from "./ai-agent.service.js";
@@ -178,13 +180,14 @@ export async function createSupport(
 
 export async function messages(auth: Auth, conversationId: number) {
   await assertParticipant(auth.userId, conversationId);
-  const [items] = await db.query<RowDataPacket[]>(
+  const [items] = await rawDb.query<RowDataPacket[]>(
     `SELECT m.id,m.conversation_id conversationId,m.sender_user_id senderUserId,m.message_type messageType,
      m.body,m.attachment_name attachmentName,m.attachment_mime attachmentMime,m.attachment_data attachmentData,m.created_at createdAt,u.full_name senderName
      FROM conversation_messages m JOIN users u ON u.id=m.sender_user_id
      WHERE m.conversation_id=? AND m.deleted_at IS NULL ORDER BY m.id ASC LIMIT 500`,
     [conversationId],
   );
+  for (const item of items) item.attachmentData = await attachmentUrl(item.attachmentData, "messages");
   return { items };
 }
 
@@ -208,6 +211,7 @@ export async function sendMessage(
         : message.attachmentMime
           ? "file"
           : "text";
+  const storedAttachment = await storeImage(message.attachmentData, "messages");
   const [result] = await db.execute<ResultSetHeader>(
     "INSERT INTO conversation_messages(conversation_id,sender_user_id,message_type,body,attachment_name,attachment_mime,attachment_data) VALUES (?,?,?,?,?,?,?)",
     [
@@ -217,7 +221,7 @@ export async function sendMessage(
       message.body || null,
       message.attachmentName || null,
       message.attachmentMime || null,
-      message.attachmentData || null,
+      storedAttachment,
     ],
   );
   const [sender] = await db.query<RowDataPacket[]>(
@@ -234,7 +238,7 @@ export async function sendMessage(
     body: message.body,
     attachmentName: message.attachmentName,
     attachmentMime: message.attachmentMime,
-    attachmentData: message.attachmentData,
+    attachmentData: await attachmentUrl(storedAttachment, "messages"),
     createdAt: new Date().toISOString(),
   };
   const recipients = (await participantIds(conversationId)).filter(
@@ -307,10 +311,11 @@ export async function listContacts(auth: Auth) {
 }
 
 export async function aiHistory(auth: Auth) {
-  const [items] = await db.query<RowDataPacket[]>(
+  const [items] = await rawDb.query<RowDataPacket[]>(
     "SELECT id,role,content,attachment_name attachmentName,attachment_mime attachmentMime,attachment_data attachmentData,created_at createdAt FROM assistant_messages WHERE user_id=? ORDER BY id DESC LIMIT 100",
     [auth.userId],
   );
+  for (const item of items) item.attachmentData = await attachmentUrl(item.attachmentData, "assistant");
   return { items: items.reverse() };
 }
 async function assertAiConversation(auth: Auth, id: number) {
@@ -344,10 +349,11 @@ export async function createAiConversation(auth: Auth) {
 }
 export async function aiConversationMessages(auth: Auth, id: number) {
   await assertAiConversation(auth, id);
-  const [items] = await db.query<RowDataPacket[]>(
+  const [items] = await rawDb.query<RowDataPacket[]>(
     "SELECT id,role,content,attachment_name attachmentName,attachment_mime attachmentMime,attachment_data attachmentData,created_at createdAt FROM assistant_messages WHERE conversation_id=? AND user_id=? ORDER BY id",
     [id, auth.userId],
   );
+  for (const item of items) item.attachmentData = await attachmentUrl(item.attachmentData, "assistant");
   return { items };
 }
 export async function aiConversationReply(
@@ -401,7 +407,7 @@ export async function aiReply(
       message || "",
       attachment?.attachmentName || null,
       attachment?.attachmentMime || null,
-      attachment?.attachmentData || null,
+      await storeImage(attachment?.attachmentData || null, "assistant"),
       attachment?.extractedName || null,
       attachment?.ocrText || null,
       attachment?.documentNumber || null,

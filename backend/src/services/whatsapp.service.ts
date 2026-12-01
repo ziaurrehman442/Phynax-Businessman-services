@@ -1,3 +1,5 @@
+import { attachmentUrl } from "../routes/message-images.routes.js";
+import { storeImage } from "../database/images.js";
 import QRCode from "qrcode";
 import whatsapp from "whatsapp-web.js";
 import ffmpegPath from "ffmpeg-static";
@@ -10,7 +12,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import type { RowDataPacket, ResultSetHeader } from "mysql2/promise";
 import type { FastifyRequest } from "fastify";
-import { db } from "../database/pool.js";
+import { db, rawDb } from "../database/pool.js";
 import { publishToUsers } from "./realtime.service.js";
 import { createNotifications } from "./notification.service.js";
 import { respond as customerBotReply } from "./customer-bot.service.js";
@@ -159,7 +161,7 @@ async function update(
   const safeError = publicWhatsappError(error);
   await db.execute(
     "UPDATE whatsapp_accounts SET status=?,qr_data=?,last_error=? WHERE id=?",
-    [status, qr, safeError, account.id],
+    [status, await storeImage(qr, "whatsapp-qr"), safeError, account.id],
   );
   publishToUsers(await recipients(account), {
     type: "whatsapp.status",
@@ -167,6 +169,7 @@ async function update(
   });
 }
 async function store(account: any, data: any) {
+  const storedAttachment = await storeImage(data.attachmentData, "whatsapp");
   const [result] = await db.execute<ResultSetHeader>(
     `INSERT IGNORE INTO whatsapp_messages(account_id,wa_message_id,contact_phone,contact_name,matched_user_id,direction,sender_type,body,message_type,attachment_name,attachment_mime,attachment_data,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?,UTC_TIMESTAMP(6)))`,
     [
@@ -181,7 +184,7 @@ async function store(account: any, data: any) {
       data.messageType || "text",
       data.attachmentName || null,
       data.attachmentMime || null,
-      data.attachmentData || null,
+      storedAttachment,
       data.createdAt ? new Date(data.createdAt) : null,
     ],
   );
@@ -190,12 +193,13 @@ async function store(account: any, data: any) {
       "SELECT id,created_at createdAt FROM whatsapp_messages WHERE account_id=? AND wa_message_id=? LIMIT 1",
       [account.id, data.messageId || null],
     );
-    return { id: existing[0]?.id || 0, accountId: account.id, ...data, createdAt: existing[0]?.createdAt || new Date().toISOString() };
+    return { id: existing[0]?.id || 0, accountId: account.id, ...data, attachmentData: await attachmentUrl(storedAttachment, "whatsapp"), createdAt: existing[0]?.createdAt || new Date().toISOString() };
   }
   const message = {
     id: result.insertId,
     accountId: account.id,
     ...data,
+    attachmentData: await attachmentUrl(storedAttachment, "whatsapp"),
     createdAt: data.createdAt || new Date().toISOString(),
   };
   publishToUsers(await recipients(account), {
@@ -289,21 +293,34 @@ async function boot(account: any, attempt = 0) {
   const accountId = Number(account.id);
   if (clients.has(accountId) || startingClients.has(accountId)) return;
   startingClients.add(accountId);
-  await update(account, "INITIALIZING");
+  try {
+    await update(account, "INITIALIZING");
+  } catch (error) {
+    startingClients.delete(accountId);
+    throw error;
+  }
+  const customerBot = account.account_type === "customer_bot";
+  const authStrategy = windowsSafeLocalAuth({
+    clientId: account.session_key, dataPath: whatsappAuthPath, rmMaxRetries: 12,
+  });
   const client = new Client({
     authTimeoutMs: 0,
-    authStrategy: windowsSafeLocalAuth({
-      clientId: account.session_key,
-      dataPath: whatsappAuthPath,
-      rmMaxRetries: 12,
-    }),
+    authStrategy,
     puppeteer: {
       headless: true,
-      timeout: 0,
-      protocolTimeout: 0,
+      timeout: customerBot ? 60_000 : 0,
+      protocolTimeout: customerBot ? 90_000 : 0,
       args: ["--no-sandbox", "--disable-setuid-sandbox"],
     },
   });
+  if (customerBot) {
+    const afterBrowserInitialized = authStrategy.afterBrowserInitialized.bind(authStrategy);
+    authStrategy.afterBrowserInitialized = async () => {
+      await afterBrowserInitialized();
+      await client.pupPage!.setBypassServiceWorker(true);
+      await client.pupPage!.setCacheEnabled(false);
+    };
+  }
   clients.set(Number(account.id), client);
   async function recoverLoggedOutSession() {
     if (logoutRecoveries.has(accountId)) return;
@@ -326,12 +343,34 @@ async function boot(account: any, attempt = 0) {
     }
   }
   let watchLoginPage = true;
+  // A cached WhatsApp login page can stay on its spinner without firing qr or ready.
+  // Retry the page once without its service worker, keeping the device session intact.
+  const awaitingPairing = () => watchLoginPage && clients.get(accountId) === client && startingClients.has(accountId);
+  const retryLogin = customerBot ? setTimeout(async () => {
+    const page = client.pupPage;
+    if (!awaitingPairing() || !page || !page.url().startsWith("https://web.whatsapp.com/")) return;
+    try {
+      if (await page.evaluate(() => document.readyState) !== "complete") return;
+      if (awaitingPairing()) await page.reload({waitUntil:"domcontentloaded", timeout:30_000});
+    } catch (error) {
+      if (awaitingPairing()) console.warn("WhatsApp login refresh failed", accountId, errorMessage(error));
+    }
+  }, 45_000) : undefined;
+  const deadline = customerBot ? setTimeout(() => {
+    if (clients.get(accountId) === client && startingClients.has(accountId))
+      void startupFailed(new Error("WhatsApp did not finish starting. Select Connect WhatsApp to retry."));
+  }, 120_000) : undefined;
+  function stopStartupTimers() {
+    clearTimeout(retryLogin);
+    clearTimeout(deadline);
+  }
   let lastPageQr = "";
   async function publishQr(qr: string, fromPage = false) {
     const data = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
     if (clients.get(accountId) !== client || (fromPage && !watchLoginPage)) return;
     startingClients.delete(accountId);
     await update(account, "SCAN_QR", data);
+    stopStartupTimers();
   }
   async function readLoginPageQr() {
     if (!watchLoginPage || clients.get(accountId) !== client) return;
@@ -366,6 +405,7 @@ async function boot(account: any, attempt = 0) {
     watchLoginPage = false;
     if (clients.get(accountId) !== client) return;
     startingClients.delete(accountId);
+    stopStartupTimers();
     liveMessageSince.set(accountId, Date.now());
     const number = normalizePhone(client.info?.wid?.user || "");
     await db.execute("UPDATE whatsapp_accounts SET phone_e164=? WHERE id=?", [
@@ -512,6 +552,7 @@ async function boot(account: any, attempt = 0) {
   });
   async function startupFailed(error: unknown) {
     if (clients.get(accountId) !== client) return;
+    stopStartupTimers();
     const detail = errorMessage(error);
     const transient = /browser is already running|userDataDir|ERR_NETWORK_CHANGED|ERR_INTERNET_DISCONNECTED/i.test(detail);
     clients.delete(accountId);
@@ -537,7 +578,7 @@ export async function connectCustomerBot(auth:Auth){
   await db.execute("INSERT INTO whatsapp_accounts(account_type,owner_user_id,session_key,display_name,created_by,status) VALUES('customer_bot',?,?,'Website and WhatsApp assistant',?,'INITIALIZING') ON DUPLICATE KEY UPDATE session_key=VALUES(session_key)",[auth.userId,key,auth.userId]);
   const [rows]=await db.query<RowDataPacket[]>("SELECT * FROM whatsapp_accounts WHERE session_key=? AND owner_user_id=?",[key,auth.userId]);
   const account=rows[0]!;
-  if(account.status==="DISCONNECTED")return relink(auth,account.id);
+  if(account.status==="DISCONNECTED" && clients.has(Number(account.id)))return relink(auth,account.id);
   if(account.status!=="CONNECTED")void boot(account);
   return {id:account.id};
 }
@@ -666,7 +707,7 @@ export async function messages(auth: Auth, id: number) {
     throw Object.assign(new Error("WhatsApp account not found."), {
       statusCode: 404,
     });
-  const [items] = await db.query<RowDataPacket[]>(
+  const [items] = await rawDb.query<RowDataPacket[]>(
     `SELECT wm.id,COALESCE(u.phone_e164,wm.contact_phone) phone,
             COALESCE(u.full_name,wm.contact_name) name,wm.matched_user_id matchedUserId,
             wm.direction,wm.sender_type senderType,wm.body,wm.message_type messageType,
@@ -677,6 +718,7 @@ export async function messages(auth: Auth, id: number) {
       WHERE wm.account_id=? ORDER BY wm.id DESC LIMIT 5000`,
     [id],
   );
+  for (const item of items) item.attachmentData = await attachmentUrl(item.attachmentData, "whatsapp");
   return { items: items.reverse() };
 }
 export async function send(

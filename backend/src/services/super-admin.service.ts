@@ -1,3 +1,4 @@
+import { storeImage, auditImages, storeBuilderImage, imageFolders, imageColumns } from "../database/images.js";
 import type { FastifyRequest } from "fastify";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { db } from "../database/pool.js";
@@ -50,7 +51,7 @@ async function audit(
       entityType,
       String(entityId),
       req.headers["user-agent"]?.slice(0, 512) ?? null,
-      JSON.stringify(metadata),
+      JSON.stringify(await auditImages(metadata)),
     ],
   );
 }
@@ -423,7 +424,7 @@ export async function createService(data: any, req: FastifyRequest) {
         data.nameFr || null,
         data.nameUr || null,
         data.description || null,
-        data.imageData || null,
+        await storeImage(data.imageData, "catalog"),
         data.status,
         req.auth.userId,
       ],
@@ -458,7 +459,7 @@ export async function updateService(
   const values: any[] = [];
   for (const [key, value] of Object.entries(data)) {
     sets.push(`${map[key]}=?`);
-    values.push(value || null);
+    values.push(key === "imageData" ? await storeImage(value as string, "catalog") : value || null);
   }
   await db.execute(
     `UPDATE platform_services SET ${sets.join(",")} WHERE id=?`,
@@ -535,7 +536,7 @@ export async function saveServiceHierarchy(
             sub.nameFr || null,
             sub.nameUr || null,
             sub.description || null,
-            sub.imageData || null,
+            await storeImage(sub.imageData, "catalog"),
             sub.status,
             sub.sortOrder,
             subId,
@@ -556,7 +557,7 @@ export async function saveServiceHierarchy(
             sub.nameFr || null,
             sub.nameUr || null,
             sub.description || null,
-            sub.imageData || null,
+            await storeImage(sub.imageData, "catalog"),
             sub.status,
             sub.sortOrder,
           ],
@@ -1027,7 +1028,7 @@ async function codeSnapshot() {
   archive.glob("**/*", {
     cwd: projectRoot,
     dot: true,
-    ignore: ["**/node_modules/**", "**/dist/**", "**/.git/**", "**/.env", "**/.env.*", "**/backups/**", "**/*.log"],
+    ignore: ["**/node_modules/**", "**/dist/**", "**/.git/**", "**/.env", "**/.env.*", "**/backups/**", "backend/storage/**", "backend/upload/**", "**/*.log"],
   });
   await archive.finalize();
   return completed;
@@ -1131,7 +1132,13 @@ export async function restoreBackup(id: number, confirmation: string, req: Fasti
     for (const table of Object.keys(parsed.data).filter((name) => allowed.has(name))) {
       const escaped = `\`${table.replaceAll("`", "``")}\``;
       await cx.query(`DELETE FROM ${escaped}`);
-      for (const row of parsed.data[table]) await cx.query(`INSERT INTO ${escaped} SET ?`, row);
+      for (const row of parsed.data[table]) {
+        const column = imageColumns[table];
+        if (table === "builder_images") row.bytes = await storeBuilderImage(Buffer.from(row.bytes), false);
+        else if (column) row[column] = await storeImage(row[column], imageFolders[table as keyof typeof imageFolders], false);
+        if (table === "audit_events" && row.metadata) row.metadata = JSON.stringify(await auditImages(typeof row.metadata === "string" ? JSON.parse(row.metadata) : row.metadata, false, false));
+        await cx.query(`INSERT INTO ${escaped} SET ?`, row);
+      }
     }
     await cx.query("SET FOREIGN_KEY_CHECKS=1");
     await cx.commit();

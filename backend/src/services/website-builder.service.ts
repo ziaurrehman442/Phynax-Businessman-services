@@ -1,3 +1,4 @@
+import { storeBuilderImage } from "../database/images.js";
 import { randomUUID } from "node:crypto";
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { z } from "zod";
@@ -600,7 +601,7 @@ export async function editImage(
       throw fail("A small website supports up to 12 uploaded images.");
     await c.execute(
       "INSERT INTO builder_images(id,customer_id,mime,bytes) VALUES(?,?,?,?)",
-      [id, user, "image/" + mime, bytes],
+      [id, user, "image/" + mime, await storeBuilderImage(bytes)],
     );
     await c.execute(
       "UPDATE builder_projects SET revision=revision+1,content=? WHERE customer_id=?",

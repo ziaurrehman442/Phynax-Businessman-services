@@ -1,3 +1,4 @@
+import { storeImage, auditImages } from "../database/images.js";
 import type { FastifyRequest } from "fastify";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { db } from "../database/pool.js";
@@ -22,7 +23,7 @@ async function audit(
       type,
       String(id),
       req.headers["user-agent"]?.slice(0, 512) ?? null,
-      JSON.stringify(metadata),
+      JSON.stringify(await auditImages(metadata)),
     ],
   );
 }
@@ -213,7 +214,7 @@ export async function createOwnService(
         d.nameFr || null,
         d.nameUr || null,
         d.description || null,
-        d.imageData || null,
+        await storeImage(d.imageData, "catalog"),
         d.status,
         req.auth.userId,
       ],
@@ -252,7 +253,7 @@ export async function updateOwnService(
     values: any[] = [];
   for (const [k, v] of Object.entries(d)) {
     sets.push(`${map[k]}=?`);
-    values.push(v || null);
+    values.push(k === "imageData" ? await storeImage(v as string, "catalog") : v || null);
   }
   const [r] = await db.execute<ResultSetHeader>(
     `UPDATE platform_services SET ${sets.join(",")} WHERE id=? AND organization_id=?`,

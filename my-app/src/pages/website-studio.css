@@ -2,7 +2,11 @@
   --teal: #009e91;
   --ink: #152640;
   --edge: #dae4ef;
+  width: 100%;
+  min-width: 0;
   max-width: 1320px;
+  container-type: inline-size;
+  grid-template-columns: minmax(0, 1fr);
   margin: auto;
   display: grid;
   gap: 16px;
@@ -183,7 +187,7 @@
   position: relative;
   margin: -36px 16px 0;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   background: #ffffffed;
   padding: 9px;
   border-radius: 16px;
@@ -228,13 +232,19 @@
 .studio-steps button:disabled {
   opacity: 0.88;
 }
+.studio > *,
+.studio > form > *,
+.studio-columns > * {
+  min-width: 0;
+}
 .studio > form {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 16px;
 }
 .studio-columns {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 15px;
 }
 .studio-panel,
@@ -333,7 +343,7 @@
 .studio-pair,
 .studio-exports {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 9px;
 }
 .studio-examples button,
@@ -601,7 +611,7 @@
 .studio-legacy {
   justify-self: start;
 }
-@media (max-width: 1020px) {
+@container (max-width: 1020px) {
   .studio-workspace {
     grid-template-columns: 160px minmax(0, 1fr);
   }
@@ -612,7 +622,7 @@
     right: 9%;
   }
 }
-@media (max-width: 760px) {
+@container (max-width: 760px) {
   .studio-columns,
   .studio-workspace {
     grid-template-columns: 1fr;
@@ -660,7 +670,7 @@
     min-width: 140px;
   }
   .studio-checks {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .studio-exports {
     grid-template-columns: 1fr;
@@ -673,7 +683,7 @@
     padding: 15px;
   }
 }
-@media (max-width: 420px) {
+@container (max-width: 420px) {
   .studio-examples button {
     padding: 8px;
     gap: 5px;
@@ -686,3 +696,14 @@
   }
 }
 .studio-full-preview{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid #bbdfda;border-radius:10px;color:#006f69;background:#f2fbf9;text-decoration:none;font-weight:600}
+
+.studio-colors, .studio-segment { flex-wrap: wrap; }
+.studio-steps button { min-width: 0; white-space: normal; }
+@container (max-width: 500px) {
+  .studio-banner { padding-inline-end: 42px; }
+  .studio-banner > div:nth-child(2) { max-width: none; min-width: 0; }
+  .studio-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+  .studio-steps button { flex-direction: row; justify-content: flex-start; text-align: start; gap: 6px; padding: 6px; font-size: 12px; }
+  .studio-steps strong { font-size: inherit; }
+  .studio-examples { grid-template-columns: minmax(0, 1fr); }
+}

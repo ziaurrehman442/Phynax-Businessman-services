@@ -1,6 +1,7 @@
+import { withImageReads } from "./image-reads.js";
 import mysql from "mysql2/promise";
 import { config } from "../config.js";
-export const db = mysql.createPool({
+export const rawDb = mysql.createPool({
   host: config.DB_HOST,
   port: config.DB_PORT,
   database: config.DB_NAME,
@@ -14,6 +15,8 @@ export const db = mysql.createPool({
   timezone: "Z",
   enableKeepAlive: true,
 });
+
+export const db = withImageReads(rawDb);
 
 export async function ensureDatabaseCapacity() {
   const connection = await mysql.createConnection({

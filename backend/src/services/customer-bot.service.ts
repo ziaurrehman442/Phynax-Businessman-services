@@ -19,7 +19,7 @@ export async function dashboard(owner:number){
   await ensureBot(owner);
   const c=await db.getConnection();
   try{
-    const [bots]=await c.query<RowDataPacket[]>("SELECT widget_key widgetKey,name,knowledge,website,web_enabled web,wa_enabled whatsapp,text_enabled text,voice_enabled voice FROM customer_bots WHERE owner_id=?",[owner]);
+    const [bots]=await c.query<RowDataPacket[]>("SELECT widget_key widgetKey,widget_color widgetColor,name,knowledge,website,web_enabled web,wa_enabled whatsapp,text_enabled text,voice_enabled voice FROM customer_bots WHERE owner_id=?",[owner]);
     const [wa]=await c.query<RowDataPacket[]>("SELECT id,status,qr_data qr,last_error error FROM whatsapp_accounts WHERE session_key=? AND owner_user_id=?",["customer-bot-"+owner,owner]);
     const [history]=await c.query<RowDataPacket[]>("SELECT id,channel,question,answer,audio IS NOT NULL hasAudio,created_at createdAt FROM customer_bot_replies WHERE owner_id=? AND status='ready' ORDER BY id DESC LIMIT 30",[owner]);
     const [pending]=await c.query<RowDataPacket[]>("SELECT session_id id FROM customer_bot_packs WHERE owner_id=? AND status='open'",[owner]);

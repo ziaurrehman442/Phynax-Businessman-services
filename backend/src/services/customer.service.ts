@@ -1,3 +1,4 @@
+import { storeImage } from "../database/images.js";
 import type { FastifyRequest } from "fastify";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { db } from "../database/pool.js";
@@ -241,7 +242,7 @@ export async function addDocument(userId: number, data: any) {
       data.nameMismatchConfirmed,
       data.originalName,
       data.mimeType,
-      data.fileData,
+      await storeImage(data.fileData, "documents"),
       data.expiresAt || null,
     ],
   );
@@ -283,7 +284,7 @@ export async function replaceDocumentFile(userId: number, id: number, data: any)
        WHEN ? IS NOT NULL AND ?<CURDATE() THEN 'expired'
        WHEN ? IS NOT NULL AND ?<=DATE_ADD(CURDATE(),INTERVAL 30 DAY) THEN 'expiring'
        ELSE 'pending' END WHERE id=?`,
-    [data.originalName, data.mimeType, data.fileData, expiresAt, expiresAt, expiresAt, expiresAt, expiresAt, id],
+    [data.originalName, data.mimeType, await storeImage(data.fileData, "documents"), expiresAt, expiresAt, expiresAt, expiresAt, expiresAt, id],
   );
   return { id, expiresAt };
 }
@@ -379,7 +380,7 @@ export async function submitBankTransfer(userId: number, data: any) {
   const [bank] = await db.query<RowDataPacket[]>("SELECT id FROM platform_bank_accounts WHERE id=? AND active=1", [data.bankAccountId]);
   if (!bank[0]) throw Object.assign(new Error("Bank account is not available."), { statusCode: 400 });
   if (!/^data:(image\/(jpeg|png|webp)|application\/pdf);base64,/.test(data.receiptData || "")) throw Object.assign(new Error("Upload a JPEG, PNG, WebP, or PDF receipt."), { statusCode: 400 });
-  const [result] = await db.execute<ResultSetHeader>(`INSERT INTO wallet_bank_transfers (customer_user_id,organization_id,bank_account_id,amount,receipt_name,receipt_mime,receipt_data) VALUES (?,?,?,?,?,?,?)`, [userId,org,data.bankAccountId,data.amount,String(data.receiptName).slice(0,255),data.receiptMime,data.receiptData]);
+  const [result] = await db.execute<ResultSetHeader>(`INSERT INTO wallet_bank_transfers (customer_user_id,organization_id,bank_account_id,amount,receipt_name,receipt_mime,receipt_data) VALUES (?,?,?,?,?,?,?)`, [userId,org,data.bankAccountId,data.amount,String(data.receiptName).slice(0,255),data.receiptMime,await storeImage(data.receiptData, "receipts")]);
   return { id: result.insertId, status: "pending" };
 }
 
@@ -408,7 +409,7 @@ export async function saveMember(
     data.identityNumber || null,
     data.phone || null,
     data.email || null,
-    data.avatarData || null,
+    await storeImage(data.avatarData, "profiles"),
     data.dashboardAccess ? 1 : 0,
   ];
   if (memberId) {

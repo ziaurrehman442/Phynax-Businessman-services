@@ -1,3 +1,4 @@
+import { messageImageRoutes } from "./routes/message-images.routes.js";
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
@@ -44,6 +45,7 @@ export async function buildApp() {
   await app.register(rateLimit, { max: 240, timeWindow: "1 minute" });
   await app.register(websocket);
   app.get("/health", () => ({ status: "ok", service: "phynxa-api" }));
+  await app.register(messageImageRoutes);
   await app.register(authRoutes, { prefix: "/api/auth" });
   await app.register(profileRoutes, { prefix: "/api/profile" });
   await app.register(superAdminRoutes, { prefix: "/api/super-admin" });

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../api";
 import { onlineDocument, type PreviewSite, type Setup } from "./builderFiles";
 import "./builder-templates.css";
@@ -32,6 +33,29 @@ function sample(t:Template):PreviewSite {
 export default function BuilderTemplates({selected,onSelect}:{selected:number;onSelect:(value:Pick<Setup,"layout"|"templateId"|"pages"|"designKey">)=>void}){
   const [templates,setTemplates]=useState<Template[]>([]),[preview,setPreview]=useState<Template|null>(null);
   const [before,setBefore]=useState<number>(),[more,setMore]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+  const gallery = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: true, end: true });
+  useEffect(() => {
+    const list = gallery.current;
+    if (!list) return;
+    function measure() {
+      if (!list) return;
+      const offset = Math.abs(list.scrollLeft);
+      setEdges({ start: offset < 2, end: offset + list.clientWidth >= list.scrollWidth - 2 });
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    list.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => { observer.disconnect(); list.removeEventListener("scroll", measure); };
+  }, [templates]);
+  function browse(direction: number) {
+    const list = gallery.current;
+    if (!list) return;
+    const gap = parseFloat(getComputedStyle(list).columnGap) || 0;
+    const sign = getComputedStyle(list).direction === "rtl" ? -1 : 1;
+    list.scrollBy({ left: sign * direction * (list.clientWidth + gap) });
+  }
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     let active=true;
@@ -47,8 +71,12 @@ export default function BuilderTemplates({selected,onSelect}:{selected:number;on
   const doc=useMemo(()=>preview?onlineDocument(sample(preview),{},preview.structure[0].key,true):"",[preview]);
   function choose(t:Template){onSelect({templateId:t.id,layout:t.layout,designKey:t.design.key,pages:t.structure.map(p=>p.key)});setPreview(null)}
   const chosen=selected || templates.find(t=>t.featured && t.design.key==="black")?.id;
-  return <section className="builder-templates"><h2>Website templates</h2><p>Start from a black canvas or choose a design reference. The AI creates an original website using your brief. Templates are free; AI generation uses your wallet.</p>
-    <div className="builder-template-list">{templates.map(t=><div className="builder-template-card" key={t.id} data-selected={chosen===t.id}>
+  return <section className="builder-templates"><div className="builder-template-heading"><h2>Website templates</h2>
+      {(!edges.start || !edges.end) && <div className="builder-gallery-controls">
+        <button type="button" aria-label="Previous templates" disabled={edges.start} onClick={()=>browse(-1)}><ChevronLeft/></button>
+        <button type="button" aria-label="Next templates" disabled={edges.end} onClick={()=>browse(1)}><ChevronRight/></button>
+      </div>}</div><p>Start from a black canvas or choose a design reference. The AI creates an original website using your brief. Templates are free; AI generation uses your wallet.</p>
+    <div className="builder-template-list" ref={gallery} role="region" aria-label="Website templates">{templates.map(t=><div className="builder-template-card" key={t.id} data-selected={chosen===t.id}>
       <div className="builder-template-cover" data-layout={t.layout} data-design={t.design.key} style={{backgroundColor:t.design.color}}><img loading="lazy" src={"/builder-"+t.design.image+".jpg"} alt=""/><img src="/phynxa-logo.svg" alt="Phynxa"/></div>
       <h3>{name(t)}</h3><small>{t.design.guide}</small>
       {t.design.source && <a className="builder-source" href={t.design.source} target="_blank" rel="noreferrer">View publisher’s reference ↗</a>}

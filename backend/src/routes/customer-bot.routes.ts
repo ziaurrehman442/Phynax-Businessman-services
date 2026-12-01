@@ -1,4 +1,4 @@
-import type {FastifyInstance} from "fastify";
+import type {FastifyInstance, FastifyRequest, FastifyReply} from "fastify";
 import {readFile} from "node:fs/promises";
 import {z} from "zod";
 import type {RowDataPacket} from "mysql2/promise";
@@ -7,19 +7,35 @@ import {authenticate} from "../middleware/auth.middleware.js";
 import {connectCustomerBot} from "../services/whatsapp.service.js";
 import {ensureBot,checkout,dashboard,problem,reconcile,respond} from "../services/customer-bot.service.js";
 
-const settings=z.object({name:z.string().trim().min(1).max(100),knowledge:z.string().trim().max(20000),
+const settings=z.object({widgetColor:z.string().regex(/^#[0-9a-f]{6}$/i).optional(),name:z.string().trim().min(1).max(100),knowledge:z.string().trim().max(20000),
  website:z.union([z.literal(""),z.url({protocol:/^https?$/}).max(255)]),web:z.boolean(),whatsapp:z.boolean(),text:z.boolean(),voice:z.boolean()})
  .refine(v=>!v.web||!!v.website,{message:"Enter the website address for your widget."})
  .refine(v=>!(v.web||v.whatsapp)||!!v.knowledge,{message:"Add knowledge before enabling a channel."});
 export async function customerBotRoutes(app:FastifyInstance){
-  const script=await readFile(new URL("../../public/customer-bot.js",import.meta.url),"utf8");
-  app.get("/widget.js",async(_,res)=>res.header("Cross-Origin-Resource-Policy","cross-origin").type("application/javascript").send(script));
+  const widgetFile = new URL("../../public/customer-bot.js", import.meta.url);
+  app.get("/widget.js", async (_, res) => {
+    const script = await readFile(widgetFile, "utf8");
+    return res.header("Cache-Control", "no-cache")
+      .header("Cross-Origin-Resource-Policy", "cross-origin")
+      .type("application/javascript").send(script);
+  });
+  async function authorizeWebsite(req: FastifyRequest, res: FastifyReply) {
+    res.header("Vary", "Origin").header("Cache-Control", "no-store");
+    const {key} = z.object({key:z.uuid()}).parse(req.params);
+    const origin = req.headers.origin;
+    if (!origin || origin === "null") throw problem("Website is not enabled.", 403);
+    const [sites] = await db.query<RowDataPacket[]>(
+      "SELECT website,widget_color widgetColor FROM customer_bots WHERE widget_key=? AND web_enabled=1", [key]);
+    if (sites[0]?.website !== origin) throw problem("Website is not enabled.", 403);
+    res.header("Access-Control-Allow-Origin", origin);
+    return {key, origin, widgetColor:sites[0].widgetColor};
+  }
+  app.post("/widget/:key/access", async (req, res) => {
+    const {widgetColor} = await authorizeWebsite(req, res);
+    return res.header("Access-Control-Expose-Headers", "X-Widget-Color").header("X-Widget-Color", widgetColor).code(204).send();
+  });
   app.post("/widget/:key/messages",{bodyLimit:20000,config:{rateLimit:{max:15,timeWindow:"1 minute"}}},async(req,res)=>{
-    const {key}=z.object({key:z.uuid()}).parse(req.params);
-    const origin=req.headers.origin;
-    const [sites]=await db.query<RowDataPacket[]>("SELECT website FROM customer_bots WHERE widget_key=? AND web_enabled=1",[key]);
-    if(!origin||sites[0]?.website!==origin)throw problem("Website is not enabled.",403);
-    res.header("Access-Control-Allow-Origin",origin).header("Vary","Origin").header("Cache-Control","no-store");
+    const {key, origin} = await authorizeWebsite(req, res);
     let body=req.body;
     if(typeof body==="string"){try{body=JSON.parse(body)}catch{throw problem("Invalid message.",400)}}
     const input=z.object({request:z.uuid(),conversation:z.uuid(),question:z.string().trim().min(1).max(4000)}).parse(body);
@@ -32,7 +48,7 @@ export async function customerBotRoutes(app:FastifyInstance){
     owner.put("/settings",async req=>{
       const s=settings.parse(req.body);
       await ensureBot(req.auth.userId);
-      await db.execute("UPDATE customer_bots SET name=?,knowledge=?,website=?,web_enabled=?,wa_enabled=?,text_enabled=?,voice_enabled=? WHERE owner_id=?",[s.name,s.knowledge,s.website?new URL(s.website).origin:"",s.web,s.whatsapp,s.text,s.voice,req.auth.userId]);
+      await db.execute("UPDATE customer_bots SET name=?,knowledge=?,website=?,web_enabled=?,wa_enabled=?,text_enabled=?,voice_enabled=?,widget_color=COALESCE(?,widget_color) WHERE owner_id=?",[s.name,s.knowledge,s.website?new URL(s.website).origin:"",s.web,s.whatsapp,s.text,s.voice,s.widgetColor ?? null,req.auth.userId]);
       return {saved:true};
     });
     owner.post("/connect",async req=>{await ensureBot(req.auth.userId);return connectCustomerBot(req.auth)});

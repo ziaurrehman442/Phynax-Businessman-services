@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { RowDataPacket } from "mysql2/promise";
 import { db } from "../database/pool.js";
@@ -37,23 +38,6 @@ export const purchase = z
     contact,
   })
   .refine((x) => x.domainOffer || x.hostingOffer);
-export const offer = z
-  .object({
-    kind: z.enum(["domain", "hosting"]),
-    label: z.string().trim().min(1).max(120),
-    configuration_id: z.string().trim().min(1).max(100),
-    provider_id: z.string().trim().min(1).max(100),
-    category_id: z.string().trim().min(1).max(100),
-    sku: z.string().trim().min(1).max(120),
-    price: z.number().positive().max(9999999).multipleOf(0.01),
-    commission_pct: z.number().min(0).max(100).multipleOf(0.01),
-    enabled: z.boolean(),
-  })
-  .refine(
-    (o) => o.kind !== "domain" || /^[a-z]{2,63}(\.[a-z]{2,63})*$/.test(o.sku),
-    { message: "Use a lowercase domain extension." },
-  );
-
 async function upmind(
   path: string,
   body?: object,
@@ -73,6 +57,7 @@ async function upmind(
     body: body ? JSON.stringify(body) : undefined,
   });
   if (allowMissing && response.status === 404) return null;
+  if (response.status === 403) throw fail("Upmind denied access. Check the API token permissions for this operation.", 502);
   if (!response.ok)
     throw fail(
       "Upmind could not complete the request. Check the provider configuration.",
@@ -82,68 +67,121 @@ async function upmind(
   return envelope ? json : json.data;
 }
 
-export async function configurations() {
-  const configs = new Map<
-    string,
-    {
-      id: string;
-      name: string;
-      provider_id: string;
-      category_id: string;
-      category: string;
-      provider: string;
+async function collection(path: string) {
+  const rows: any[] = [];
+  const seen = new Set<string>();
+  for (;;) {
+    const page = await upmind(path + "&limit=100&offset=" + rows.length, undefined, false, true);
+    if (!Array.isArray(page.data)) throw fail("Invalid Upmind catalogue response.", 502);
+    for (const row of page.data) {
+      if (!row.id || seen.has(row.id)) throw fail("Upmind pagination did not advance.", 502);
+      seen.add(row.id);
+      rows.push(row);
     }
-  >();
-  for (let page = 1; ; page++) {
-    const response = await upmind(
-      "provision/configurations?with=category,provider&page=" + page,
-      undefined,
-      false,
-      true,
-    );
-    if (!Array.isArray(response.data))
-      throw fail("Unable to read Upmind configurations.", 502);
-    for (const c of response.data)
-      configs.set(String(c.id), {
-        id: String(c.id),
-        name: c.name,
-        provider_id: String(c.provider_id),
-        category_id: String(c.category_id),
-        category: c.category?.name || "",
-        provider: c.provider?.name || "",
-      });
-    if (
-      !response.links?.next &&
-      !response.next_page_url &&
-      page >=
-        Number(
-          response.meta?.last_page ||
-            response.meta?.pagination?.total_pages ||
-            1,
-        )
-    )
-      break;
+    if (page.total != null ? rows.length >= Number(page.total) : page.data.length < 100) return rows;
+    if (!page.data.length) throw fail("Incomplete Upmind catalogue.", 502);
   }
-  return [...configs.values()];
 }
 
-export async function domainStatus(domain: string) {
-  const data = await upmind(
-    "modules/web_hosting/domains/availability/" +
-      encodeURIComponent(domain) +
-      "?currency_code=AED&no_cache=1",
-  );
-  if (
-    typeof data?.can_register !== "boolean" ||
-    typeof data?.is_premium !== "boolean" ||
-    data.domain?.toLowerCase() !== domain
-  )
-    throw fail("Upmind could not confirm availability.", 502);
-  return {available:data.can_register && !data.is_premium,premium:data.is_premium};
+export async function configurations() {
+  const all = await collection("provision/configurations?with=category,provider");
+  return all.filter(c => c.enabled && c.enabled_for_setup && ["Web Hosting", "Domain Names"].includes(c.category?.name))
+    .map(c => ({ id: String(c.id), name: String(c.name), provider_id: String(c.provider_id), category_id: String(c.category_id),
+      provider: String(c.provider.name), category: String(c.category.name), preferred: !!c.category_default }));
 }
 
-export async function availability(domain: string) {
-  return (await domainStatus(domain)).available;
+export async function providerCatalog() {
+  const [configs, products] = await Promise.all([configurations(), collection("products?with=prices,provision_field_values.blueprint_field&currency_code=AED")]);
+  const groups = ["Domain Names", "Web Hosting"].map(category => {
+    const matches = configs.filter(c => c.category === category);
+    const defaults = matches.filter(c => c.preferred);
+    const config = matches.length === 1 ? matches[0] : defaults.length === 1 ? defaults[0] : undefined;
+    const kind = category === "Domain Names" ? "domain" as const : "hosting" as const;
+    const packages = products.filter(p => matches.some(c => c.category_id === p.provision_category_id) || p.category?.name === category).map(p => {
+      const fields = Array.isArray(p.provision_field_values) ? p.provision_field_values : [];
+      const field = fields.find((f: any) => f.blueprint_field?.name === (kind === "domain" ? "tld" : "package_name"));
+      const identifier = String(field?.value ?? (kind === "domain" && /^\./.test(p.name) ? p.name : "")).trim();
+      const sku = kind === "domain" ? identifier.replace(/^\./, "").toLowerCase() : identifier;
+      const now = Date.now();
+      const rates = (Array.isArray(p.prices) ? p.prices : []).filter((r: any) =>
+        r.available_for_clients && !r.deleted_at && (!r.from_datetime || Date.parse(r.from_datetime) <= now) &&
+        (!r.to_datetime || Date.parse(r.to_datetime) > now) && r.price != null)
+        .map((r: any) => ({months:Number(r.billing_cycle_months), currency:String(r.currency_code), amount:Number(r.price_discounted ?? r.price)}));
+      const annual = [...new Set<number>(rates.filter((r: any) => r.currency === "AED" && r.months === 12).map((r: any) => r.amount))];
+      const price = annual.length === 1 ? annual[0] : undefined;
+      let issue = "";
+      if (!config) issue = "Select an enabled default provider in Upmind.";
+      else if (p.provision_category_id !== config.category_id || (p.provision_configuration_id && p.provision_configuration_id !== config.id) ||
+        (p.provision_provider_id && p.provision_provider_id !== config.provider_id)) issue = "Link this product to " + config.provider + " in Upmind.";
+      else if (!p.clients_can_order || !p.available_for_sales || p.hidden || p.hide_catalog) issue = "Customer ordering is disabled in Upmind.";
+      else if (!sku || sku.length > 120 || (kind === "domain" && !/^[a-z]{2,63}(\.[a-z]{2,63})*$/.test(sku))) issue = "Set the provisioning " + (kind === "domain" ? "TLD" : "package identifier") + " in Upmind.";
+      else if (!price || price <= 0 || !Number.isFinite(price)) issue = "Set an unambiguous annual AED price in Upmind.";
+      return { productId:String(p.id), label:String(p.name).trim(), sku, kind, rates, price, issue };
+    });
+    for (const p of packages.filter(p => !p.issue && packages.filter(other => !other.issue && other.sku === p.sku).length > 1))
+      p.issue = "Multiple products share this provisioning identifier in Upmind.";
+    return {category, config, packages};
+  });
+  return groups;
+}
+
+// The wallet keeps numeric offer IDs. Resolve only current, orderable Upmind products to those IDs.
+export async function liveOffers(groups?: Awaited<ReturnType<typeof providerCatalog>>, includeDisabled = false) {
+  groups ??= await providerCatalog();
+  const offers = [];
+  for (const {config, packages} of groups) {
+    if (!config) continue;
+    for (const p of packages) {
+      if (p.price === undefined || p.issue) continue;
+      await db.execute(`INSERT INTO web_offers(kind,label,configuration_id,provider_id,category_id,sku,price,enabled)
+        VALUES(?,?,?,?,?,?,?,1) ON DUPLICATE KEY UPDATE kind=VALUES(kind),label=VALUES(label),provider_id=VALUES(provider_id),
+        category_id=VALUES(category_id),price=VALUES(price)`, [p.kind,p.label,config.id,config.provider_id,config.category_id,p.sku,p.price]);
+      const [rows] = await db.execute<RowDataPacket[]>("SELECT id,enabled,commission_pct FROM web_offers WHERE configuration_id=? AND sku=?", [config.id,p.sku]);
+      if (rows[0] && (includeDisabled || rows[0].enabled)) offers.push({enabled:!!rows[0].enabled,commission:Number(rows[0].commission_pct),productId:p.productId,id:Number(rows[0].id),kind:p.kind,sku:p.sku,label:p.label,price:p.price!,config});
+    }
+  }
+  return offers;
+}
+
+type Provider = Awaited<ReturnType<typeof configurations>>[number];
+
+export async function searchDomains(input: unknown) {
+  const term = typeof input === "string" ? input.trim().toLowerCase() : "";
+  const [sld, ...labels] = term.split(".");
+  if (!sld || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(sld) ||
+      (labels.length > 0 && !domainName.safeParse(term).success))
+    throw fail("Enter a name like nexa or a domain like nexa.com.", 400);
+
+  const params = new URLSearchParams({sld, currency_code:"AED"});
+  const extension = labels.join(".");
+  if (extension) params.append("tlds[]", extension);
+  const products = await collection("modules/web_hosting/domains/search?" + params);
+  const matches = new Map<string, {domain:string;sku:string;available:boolean;premium:boolean}>();
+  for (const product of products) {
+    const sku = String(product.tld ?? "").toLowerCase().replace(/^\./, "");
+    const domain = sld + "." + sku;
+    if (!domainName.safeParse(domain).success || (extension && sku !== extension)) continue;
+    if (typeof product.domain_available !== "boolean")
+      throw fail("Upmind could not confirm domain availability. Please try again.", 502);
+    const premium = product.is_premium === true;
+    matches.set(domain, {domain,sku,available:product.domain_available,premium});
+  }
+  return [...matches.values()].sort((a,b) => Number(b.available) - Number(a.available) || a.domain.localeCompare(b.domain));
+}
+
+export async function domainStatus(domain: string, provider: Provider) {
+  const [sld, ...extension] = domain.split(".");
+  const request = await upmind("provision/requests?with=results", {
+    uuid: randomUUID(), category_id: provider.category_id, provider_id: provider.provider_id,
+    configuration_id: provider.id, function_name: "domainAvailabilityCheck",
+    parameter_values: {sld, tlds: [extension.join(".")]}, dispatch_now: true, async: false,
+  });
+  const result = Array.isArray(request?.results) ? request.results.at(-1) : request?.results;
+  const domains = result?.data?.domains;
+  const row = Array.isArray(domains) && domains.find(d => d.domain?.toLowerCase() === domain);
+  if (result?.status !== "ok" || typeof row?.can_register !== "boolean" || typeof row?.is_premium !== "boolean")
+    throw fail("The Upmind registrar could not confirm domain availability.", 502);
+  return {available:row.can_register && !row.is_premium, premium:row.is_premium};
 }
 
 export async function checkout(
@@ -157,7 +195,12 @@ export async function checkout(
   if (existing.length) return { id: input.id };
   if (!process.env.UPMIND_API_TOKEN)
     throw fail("Upmind has not been connected.", 503);
-  if (input.domainOffer && !(await availability(input.domain)))
+  const live = await liveOffers();
+  const domainOffer = live.find(o => o.kind === "domain" && o.id === input.domainOffer);
+  if ((input.domainOffer && (!domainOffer || input.domain.split(".").slice(1).join(".") !== domainOffer.sku)) ||
+      (input.hostingOffer && !live.some(o => o.kind === "hosting" && o.id === input.hostingOffer)))
+    throw fail("This Upmind package is no longer available.");
+  if (domainOffer && !(await domainStatus(input.domain, domainOffer.config)).available)
     throw fail("This domain is no longer available at the listed price.");
   const conn = await db.getConnection();
   try {
@@ -199,6 +242,8 @@ export async function checkout(
       )
     )
       throw fail("This selection has changed. Search again.");
+    if (items.some(i => !live.some(o => o.id === i.id && o.kind === i.kind && o.sku === i.sku && o.config.id === i.configuration_id && o.price === Number(i.price))))
+      throw fail("The Upmind package or price changed. Refresh the offers before paying.");
     const total = items.reduce((sum, i) => sum + Math.round(i.price * 100), 0);
     if (total !== Math.round(input.total * 100))
       throw fail("The price changed. Refresh the offers before paying.");
